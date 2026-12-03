@@ -221,3 +221,6 @@ __marimo__/
 # Claude
 .claude/
 CLAUDE.md
+
+# My own study notes, written by the assistant, never submitted
+STUDY_NOTES.md
