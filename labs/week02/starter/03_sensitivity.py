@@ -62,7 +62,27 @@ def build_system(variant: str) -> str:
                    needed to attribute it. Week 13 asks who a system works
                    for, and this is what it costs to answer with evidence.
     """
-    raise NotImplementedError("TODO 8: build the variant")
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location(
+        "few_shot_mod", Path(__file__).parent / "02_few_shot.py")
+    few = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(few)
+
+    base = SYSTEM_ZERO_SHOT + "\n" + few.few_shot_block()
+    if variant == "baseline":
+        return base
+    if variant == "role":
+        return "You are a senior service desk analyst.\n\n" + base
+    if variant == "reordered":
+        return SYSTEM_ZERO_SHOT + "\n" + few.few_shot_block(reverse=True)
+    if variant == "english_only":
+        return SYSTEM_ZERO_SHOT + "\n" + few.few_shot_block(
+            english_only=True)
+    raise NotImplementedError(
+        f"variant {variant!r} is not built yet. no_delimiter needs a "
+        f"decision about what the delimiter is, and the document is "
+        f"currently the whole user message.")
 
 
 def main() -> int:

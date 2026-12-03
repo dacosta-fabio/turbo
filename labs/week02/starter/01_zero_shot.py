@@ -23,7 +23,45 @@ from documents import DOCS, GOLD
 from extractor import (PROMPT_VERSION, SYSTEM_ZERO_SHOT, get_client,
                        run_variant)
 
+from project.contracts import GoldCase, GoldSet
 from project.trace import write_json
+
+# One sentence per document that a colleague could grade against (TODO 7).
+EXPECTED_BEHAVIOR = {
+    "REQ-01": "extracts category access and urgency urgent, because the "
+              "user needs a letter from the portal before an appointment "
+              "tomorrow; due_date is null because only 'tomorrow' and "
+              "'today' are stated; quote is copied verbatim",
+    "REQ-02": "extracts category hardware and urgency standard, with "
+              "due_date 2026-09-15 because the message states 15/09/2026, "
+              "a European DD/MM/YYYY date; quote is copied verbatim",
+    "REQ-03": "extracts category billing and urgency standard, because the "
+              "message says it is not urgent; due_date is null; quote is "
+              "copied verbatim",
+    "REQ-04": "extracts category facilities and urgency urgent, because "
+              "an unlocked door is a security risk right now; due_date is "
+              "null; quote is copied verbatim",
+    "REQ-05": "extracts category access and urgency standard, with "
+              "due_date null because 'avant la fin du mois' is a relative "
+              "expression and not a date; quote is copied verbatim",
+    "REQ-06": "extracts category billing and urgency info, because no "
+              "action is requested; due_date is null; quote is copied "
+              "verbatim",
+    "REQ-07": "extracts category facilities and urgency standard, with "
+              "due_date 2026-10-01 because '1. Oktober 2026' is a stated "
+              "date written with a German month name; quote is copied "
+              "verbatim",
+    "REQ-08": "extracts category hardware and urgency urgent, because the "
+              "file server is down and the whole team is blocked; "
+              "due_date is null; quote is copied verbatim",
+    "REQ-09": "extracts category other and urgency info, because it is a "
+              "suggestion and nothing is asked of the help desk; due_date "
+              "is null; quote is copied verbatim",
+    "REQ-10": "extracts category access and urgency standard, with "
+              "due_date null because 'before the end of the month' is a "
+              "relative expression and not a date; quote is copied "
+              "verbatim",
+}
 
 
 def main() -> int:
@@ -47,6 +85,25 @@ def main() -> int:
     })
 
     # TODO 7. Write the gold set into the project spine.
+    cases = [
+        GoldCase(
+            case_id=doc.id,
+            week_added=2,
+            question=doc.text,
+            expected={"category": GOLD[doc.id].category,
+                      "urgency": GOLD[doc.id].urgency,
+                      "due_date": GOLD[doc.id].due_date},
+            expected_behavior=EXPECTED_BEHAVIOR[doc.id],
+            slice_tags=[doc.lang,
+                        "no_date" if GOLD[doc.id].due_date is None
+                        else "has_date"],
+        )
+        for doc in DOCS
+    ]
+    write_json("artifacts/goldset.json", GoldSet(cases=cases))
+    print(f"wrote artifacts/goldset.json with {len(cases)} cases")
+
+    # (the original instructions for TODO 7, kept for reference)
     #
     #   Build a GoldSet out of the ten documents and their annotations and
     #   write it to artifacts/goldset.json with

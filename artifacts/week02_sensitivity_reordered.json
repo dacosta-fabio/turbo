@@ -1,0 +1,15 @@
+{
+  "variant": "reordered",
+  "baseline_hits": {
+    "category": 9,
+    "urgency": 10,
+    "due_date": 9,
+    "quote": 10
+  },
+  "variant_hits": {
+    "category": 9,
+    "urgency": 10,
+    "due_date": 8,
+    "quote": 10
+  }
+}

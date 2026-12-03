@@ -71,7 +71,36 @@ def score_one(record, gold, document_text: str) -> dict[str, FieldResult]:
 
     Return a dict keyed by field name.
     """
-    raise NotImplementedError("TODO 3: score the four fields")
+    # Convention for due_date: only None means "no date". The strings ""
+    # and "null" are malformed nulls and count as wrong, exactly like a
+    # correctly formatted but wrong date. The note keeps the two kinds
+    # apart so the failure lines can tell them apart.
+    got_date = record.due_date
+    if got_date == gold.due_date:
+        date_ok, date_note = True, ""
+    elif gold.due_date is None and got_date is not None:
+        kind = ("malformed null" if got_date.strip().lower() in ("", "null",
+                "none") else "invented a date")
+        date_ok, date_note = False, f"{kind}: {got_date!r}"
+    elif gold.due_date is not None and got_date is None:
+        date_ok, date_note = False, "missed the stated date"
+    else:
+        date_ok, date_note = False, "wrong date"
+
+    # quote: exact substring, no normalisation. An empty string is a
+    # substring of everything, so it is rejected explicitly.
+    quote_ok = bool(record.quote.strip()) and record.quote in document_text
+    quote_note = "" if quote_ok else "not found verbatim in the message"
+
+    return {
+        "category": FieldResult(record.category == gold.category,
+                                record.category, gold.category),
+        "urgency": FieldResult(record.urgency == gold.urgency,
+                               record.urgency, gold.urgency),
+        "due_date": FieldResult(date_ok, got_date, gold.due_date, date_note),
+        "quote": FieldResult(quote_ok, record.quote, "verbatim span",
+                             quote_note),
+    }
 
 
 # --------------------------------------------------------------------------
@@ -92,7 +121,22 @@ def score_all(records, golds, docs) -> Scoreboard:
     you will be asked which records failed and why, not what your average
     was.
     """
-    raise NotImplementedError("TODO 4: aggregate into a Scoreboard")
+    board = Scoreboard()
+    for record, doc in zip(records, docs):
+        board.total += 1
+        if record is None:
+            # Counted as wrong on every field, never skipped.
+            board.invalid += 1
+            board.failures.append((doc.id, "all", "invalid record"))
+            continue
+        results = score_one(record, golds[doc.id], doc.text)
+        for name, res in results.items():
+            if res.correct:
+                board.hits[name] += 1
+            else:
+                note = res.note or f"got {res.got!r}, expected {res.expected!r}"
+                board.failures.append((doc.id, name, note))
+    return board
 
 
 # --------------------------------------------------------------------------

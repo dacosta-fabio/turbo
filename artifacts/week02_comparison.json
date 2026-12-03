@@ -1,0 +1,21 @@
+{
+  "zero_shot": {
+    "hits": {
+      "category": 10,
+      "urgency": 10,
+      "due_date": 6,
+      "quote": 9
+    },
+    "invalid": 0
+  },
+  "few_shot": {
+    "hits": {
+      "category": 9,
+      "urgency": 10,
+      "due_date": 9,
+      "quote": 10
+    },
+    "invalid": 0
+  },
+  "extra_input_tokens_per_call": 315.0
+}

@@ -49,12 +49,24 @@ class ServiceRequest(BaseModel):
     category: Literal["access", "hardware", "billing", "facilities", "other"]
     urgency: Literal["urgent", "standard", "info"]
 
-    # TODO 1a: due_date. Give it a type that can hold a date or nothing,
-    #          and a Field(description=...) stating the convention. The
-    #          description is sent to the model, so it is prompt engineering
-    #          rather than documentation.
-    # TODO 1b: quote. A string, with a description that says "verbatim" in
-    #          words a model will act on. Consider a max_length.
+    # TODO 1a. No default on purpose: the field is required, so the model
+    # has to state "no date" as an explicit null rather than leave it out.
+    due_date: str | None = Field(
+        description=(
+            "ISO 8601 date, YYYY-MM-DD, only when the message states a "
+            "calendar date, in any format or language. DD/MM/YYYY is "
+            "European. null when the message states no date, or only a "
+            "relative expression such as 'as soon as possible', 'tomorrow' "
+            "or 'before the end of the month'."))
+
+    # TODO 1b.
+    quote: str = Field(
+        min_length=1, max_length=200,
+        description=(
+            "A span copied out of the message exactly, character for "
+            "character, that supports the urgency decision. Do not "
+            "translate it, shorten it with an ellipsis, or tidy the "
+            "punctuation. It must appear in the message as written."))
 
 
 # --------------------------------------------------------------------------
@@ -62,18 +74,36 @@ class ServiceRequest(BaseModel):
 # --------------------------------------------------------------------------
 
 SYSTEM_ZERO_SHOT = """\
-TODO 2a: write the system prompt.
+You read one message sent to the help desk of a Luxembourg commune and turn \
+it into one record. Messages arrive in English, French, or German. Always \
+answer with the same record shape, whatever the language of the message.
 
-It has to state, in words a model will follow:
-  - what the job is
-  - that messages arrive in English, French, or German
-  - the allowed values for category and for urgency
-  - the due_date convention, including what counts as "no date"
-  - that quote must be copied character for character, not translated
+category, exactly one of:
+  access      accounts, passwords, permissions, shared mailboxes, portal login
+  hardware    a physical device or a server that is broken or missing
+  billing     an invoice, a charge, a payment, or a supplier reference
+  facilities  the building itself: doors, heating, windows, lifts
+  other       anything that fits none of the above, including suggestions \
+and information notices
 
-Write the conventions here even though they are also in the schema. The
-schema constrains the shape of the answer. The prompt is what tells the
-model how to decide. Neither one does the other's job.
+urgency, exactly one of:
+  urgent      someone is blocked right now, or there is a safety or \
+security risk
+  standard    something needs doing, and a normal turnaround is acceptable
+  info        nothing is being asked of the help desk
+
+due_date:
+  An ISO 8601 date, YYYY-MM-DD, only if the message states a calendar date. \
+Dates written DD/MM/YYYY are European: 15/09/2026 is 15 September 2026. \
+Month names in French and German count as stated dates.
+  null if the message states no date, or only a relative expression such as \
+"as soon as possible", "tomorrow", "today" or "before the end of the month". \
+A relative expression is not a date. Never work one out.
+
+quote:
+  Copy a span of the message character for character that supports your \
+urgency decision. Do not translate it, paraphrase it, shorten it or tidy it. \
+It is checked by searching for it in the message.
 """
 
 
@@ -89,7 +119,10 @@ def build_messages(system: str, document_text: str) -> list[dict]:
     instruction and the data are in the same place, a document that contains
     an instruction is indistinguishable from your instruction.
     """
-    raise NotImplementedError("TODO 2b: return the two messages")
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": document_text},
+    ]
 
 
 # --------------------------------------------------------------------------

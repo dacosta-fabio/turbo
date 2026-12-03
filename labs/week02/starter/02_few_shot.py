@@ -23,7 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 
-from documents import DOCS, EXAMPLE_POOL, GOLD
+from documents import DOCS, EXAMPLE_POOL, GOLD, Doc, Gold
 from extractor import SYSTEM_ZERO_SHOT, get_client, run_variant
 from scoring import compare
 
@@ -34,7 +34,38 @@ from project.trace import write_json
 # TODO 5. Choose your examples and build the block.
 # --------------------------------------------------------------------------
 
-def few_shot_block(n: int = 4) -> str:
+# Chosen from EXAMPLE_POOL, never from DOCS. One reason each:
+#   EX-03  German, a DD/MM/YYYY date: moves due_date (ISO conversion, the
+#          European reading) and shows a non-English message
+#   EX-01  English, no deadline, standard because the user is not blocked:
+#          moves due_date (shows null) and urgency (urgent vs standard)
+#   EX-04  English, information only: moves urgency (the info label) and
+#          category (other)
+#   EX-02  French, safety risk: moves urgency (urgent) and category
+#          (facilities)
+# Quotes are exact spans of each message, because the model imitates them.
+CHOSEN = ["EX-03", "EX-01", "EX-04", "EX-02"]
+CHOSEN_EN = ["EX-03-en", "EX-01", "EX-04", "EX-06"]
+QUOTES = {
+    "EX-03": "Ersatz waere bis zum 20/09/2026 gut.",
+    "EX-03-en": "A replacement by 20/09/2026 would be good.",
+    "EX-01": "I can still get in through the main door, so it is not "
+             "blocking me.",
+    "EX-04": "Nothing changes for users.",
+    "EX-02": "Intervention immediate necessaire.",
+    "EX-06": "This is getting worse by the hour.",
+}
+# An English stand-in for EX-03, written for the english_only variant of
+# week 2 block 4, because the pool has no English example with a date.
+EN_DATE_DOC = Doc("EX-03-en", "en",
+                  "The projector in the meeting room will not switch on and "
+                  "the lamp seems to be broken. A replacement by 20/09/2026 "
+                  "would be good.")
+EN_DATE_GOLD = Gold("hardware", "standard", "2026-09-20")
+
+
+def few_shot_block(n: int = 4, reverse: bool = False,
+                   english_only: bool = False) -> str:
     """Return the example block that gets appended to the system prompt.
 
     Choose from EXAMPLE_POOL, never from DOCS. Three to five examples. Fewer
@@ -61,10 +92,26 @@ def few_shot_block(n: int = 4) -> str:
     stop copying verbatim, and the field that scored perfectly zero-shot
     will get worse. Look at the recording if you want to see that happen.
     """
-    raise NotImplementedError("TODO 5: build the example block")
+    pool = {d.id: (d, g) for d, g in EXAMPLE_POOL}
+    pool[EN_DATE_DOC.id] = (EN_DATE_DOC, EN_DATE_GOLD)
+    ids = list(CHOSEN_EN if english_only else CHOSEN)[:n]
+    if reverse:
+        ids.reverse()
+
+    lines = ["Examples. Each shows a message and the record it should "
+             "produce.", ""]
+    for ex_id in ids:
+        doc, gold = pool[ex_id]
+        quote = QUOTES[ex_id]
+        assert quote in doc.text, f"{ex_id}: quote is not verbatim"
+        record = {"category": gold.category, "urgency": gold.urgency,
+                  "due_date": gold.due_date, "quote": quote}
+        lines += ["Message:", doc.text, "Record:",
+                  json.dumps(record, ensure_ascii=False), ""]
+    return "\n".join(lines)
 
 
-SYSTEM_FEW_SHOT = SYSTEM_ZERO_SHOT + "\n"   # + few_shot_block(), once written
+SYSTEM_FEW_SHOT = SYSTEM_ZERO_SHOT + "\n" + few_shot_block()
 
 
 def main() -> int:
