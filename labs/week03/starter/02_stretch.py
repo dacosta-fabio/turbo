@@ -51,7 +51,27 @@ def variant_model(client) -> None:
     tells you something about your threshold from TODO 3a that you cannot
     unsee.
     """
-    raise NotImplementedError("TODO 8: variant A, model routing")
+    results = {}
+    for spec in (SMALL, LARGE):
+        routed = []
+        for q in QUERIES:
+            decision, _ = classify(client, q.text, spec.name)
+            routed.append(apply_policy(decision, q.text))
+        s = score_routes(routed, QUERIES)
+        print(f"\n{spec.name} (resident memory {spec.resident_gb} GB)")
+        print(report(s, spec.name))
+        results[spec.name] = {
+            "hits": s.hits, "total": s.total,
+            "unambiguous": [s.unambiguous_hits, s.unambiguous_total],
+            "per_route": s.per_route,
+            "evidence_verbatim": s.evidence_ok,
+            "confidence_min": min(s.confidences) if s.confidences else None,
+            "confidence_max": max(s.confidences) if s.confidences else None,
+            "confidence_distinct": len(set(s.confidences)),
+            "policy_fired": dict(s.policy_fired),
+            "resident_gb": spec.resident_gb,
+        }
+    write_json("artifacts/week03_stretch_model.json", results)
 
 
 def variant_voting(client, k: int = 3) -> None:
@@ -69,7 +89,33 @@ def variant_voting(client, k: int = 3) -> None:
     that was already the cheap one, so as a way to decide it is a poor buy.
     As a way to detect something, it may be a very good one.
     """
-    raise NotImplementedError("TODO 8: variant B, voting")
+    t0 = time.perf_counter()
+    split, hits = [], 0
+    for q in QUERIES:
+        votes = []
+        for _ in range(k):                      # sequential on purpose
+            decision, _ = classify(client, q.text, SMALL.name,
+                                   temperature=0.7)
+            votes.append(decision.route if decision else None)
+        valid = [v for v in votes if v is not None]
+        majority = (collections.Counter(valid).most_common(1)[0][0]
+                    if valid else None)
+        hits += majority == q.route
+        if len(set(votes)) > 1:
+            split.append(q.id)
+    seconds = time.perf_counter() - t0
+    ambiguous = [q.id for q in QUERIES if q.ambiguous]
+    print(f"majority vote correct: {hits}/{len(QUERIES)}")
+    print(f"queries where the {k} votes disagreed: {split}")
+    print(f"ambiguous queries:                       {ambiguous}")
+    print(f"disagreement on ambiguous queries: "
+          f"{[i for i in split if i in ambiguous]}")
+    print(f"{k * len(QUERIES)} classifying calls in {seconds:.1f}s, "
+          f"run one after another")
+    write_json("artifacts/week03_stretch_voting.json", {
+        "k": k, "temperature": 0.7, "majority_hits": hits,
+        "total": len(QUERIES), "split_votes": split, "ambiguous": ambiguous,
+        "seconds": round(seconds, 1)})
 
 
 def main() -> int:

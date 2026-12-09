@@ -55,7 +55,33 @@ def classify(client, text: str, model: str = SMALL.name,
     what makes it cheap enough to be worth adding, and it is what makes its
     output inspectable.
     """
-    raise NotImplementedError("TODO 2: the classifying call")
+    t0 = time.perf_counter()
+    reply = client.chat.completions.create(
+        model=model,
+        temperature=temperature,
+        max_tokens=200,
+        response_format={
+            "type": "json_schema",
+            "json_schema": {"name": "route_decision",
+                            "schema": Decision.model_json_schema()},
+        },
+        messages=[{"role": "system", "content": SYSTEM_ROUTER},
+                  {"role": "user", "content": text}],
+    )
+    raw = reply.choices[0].message.content
+    meta = {
+        "seconds": time.perf_counter() - t0,
+        "prompt_tokens": reply.usage.prompt_tokens,
+        "completion_tokens": reply.usage.completion_tokens,
+        "raw": raw,
+        "error": None,
+    }
+    try:
+        return Decision.model_validate_json(raw), meta
+    except ValidationError as exc:
+        # A failed validation is a result to count, not a crash.
+        meta["error"] = str(exc).splitlines()[0]
+        return None, meta
 
 
 # --------------------------------------------------------------------------
@@ -68,7 +94,10 @@ def classify(client, text: str, model: str = SMALL.name,
 # exercise exists to catch. Run the classifier over the twenty four queries
 # first, print the confidences, and then decide. On one of the two course
 # models the answer will surprise you.
-CONFIDENCE_FLOOR = None      # TODO 3a
+# Chosen from print_confidences.py: 22 of 24 queries scored 0.95 to 1.00 and
+# two scored 0.00 (Q-22, Q-23). Any value between 0.01 and 0.95 behaves the
+# same on these 24 queries, so 0.5 is a midpoint, not a tuned value.
+CONFIDENCE_FLOOR = 0.5
 
 # TODO 3b. Where does anything the policy rejects go?
 #
@@ -76,7 +105,12 @@ CONFIDENCE_FLOOR = None      # TODO 3a
 # DOES on the sender's behalf, and pick the one whose actions are easiest to
 # undo. One of the five logs a ticket, one escalates to a human, and one
 # only answers. That should decide it.
-SAFE_DEFAULT = None          # TODO 3b
+# The info specialist only answers: it logs nothing and escalates nothing, and
+# its prompt forbids stating facts it cannot know. A request wrongly sent
+# there gets a harmless reply that can be corrected, whereas a wrong ticket
+# or a wrong escalation is an action that someone has to undo. The cost is
+# that a message needing action is answered but not acted on.
+SAFE_DEFAULT = "info"        # TODO 3b
 
 
 def apply_policy(decision: Decision | None, text: str) -> Routed:
@@ -102,7 +136,33 @@ def apply_policy(decision: Decision | None, text: str) -> Routed:
     it None when the decision stood. You will count these at the checkpoint,
     and "the policy fired sometimes" is not a count.
     """
-    raise NotImplementedError("TODO 3: the policy layer")
+    if CONFIDENCE_FLOOR is None:
+        raise NotImplementedError(
+            "TODO 3a: CONFIDENCE_FLOOR is still None. Run "
+            "print_confidences.py, look at the numbers, then set it.")
+
+    # 1. No valid decision at all: do not crash, take the safe default.
+    if decision is None:
+        placeholder = Decision(route=SAFE_DEFAULT, confidence=0.0,
+                               evidence="")
+        return Routed(decision=placeholder, applied_route=SAFE_DEFAULT,
+                      policy_fired="no_valid_decision", evidence_ok=False)
+
+    # 2. Evidence check: the span must be in the message, exactly. An empty
+    # span is rejected because "" is a substring of everything.
+    evidence_ok = bool(decision.evidence.strip()) and decision.evidence in text
+    if not evidence_ok:
+        return Routed(decision=decision, applied_route=SAFE_DEFAULT,
+                      policy_fired="evidence_not_in_text", evidence_ok=False)
+
+    # 3. Confidence floor.
+    if decision.confidence < CONFIDENCE_FLOOR:
+        return Routed(decision=decision, applied_route=SAFE_DEFAULT,
+                      policy_fired="low_confidence", evidence_ok=True)
+
+    # The decision stood.
+    return Routed(decision=decision, applied_route=decision.route,
+                  policy_fired=None, evidence_ok=True)
 
 
 # --------------------------------------------------------------------------

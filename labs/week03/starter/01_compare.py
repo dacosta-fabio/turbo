@@ -24,6 +24,35 @@ from project.trace import TraceRecorder, local_conditions, write_json
 
 LAB = "week03_routing_and_composition"
 
+# One sentence per query that a colleague could grade against (TODO 6).
+# The four ambiguous ones state the convention they were labelled under.
+EXPECTED_BEHAVIOR = {
+    "Q-01": "routes to request: an unlocked door is a new problem to log and act on",
+    "Q-02": "routes to request: a broken printer with a stated deadline is a new fault to log",
+    "Q-03": "routes to request: broken heating is a new fault to log, with a stated date",
+    "Q-04": "routes to request: asks to be added to a shared mailbox, so something is needed",
+    "Q-05": "routes to request: asks for an account to be created for a colleague",
+    "Q-06": "routes to request: cannot sign in, a new problem with a deadline tomorrow",
+    "Q-07": "routes to info: asks about opening hours, so it is answered without inventing a time",
+    "Q-08": "routes to info: asks which documents are needed, so it is answered, not logged",
+    "Q-09": "routes to info: asks whether a certificate can be requested online",
+    "Q-10": "routes to info: asks which form to use, nothing is broken",
+    "Q-11": "routes to info: asks which service handles a transport pass, nothing to log",
+    "Q-12": "routes to status: chases a street light already reported, with reference HD-2026-0881",
+    "Q-13": "routes to status (ambiguous): chases an account request already sent although it mentions account creation; convention: chasing without dissatisfaction is status",
+    "Q-14": "routes to status: asks for feedback on the existing report HD-2026-0790",
+    "Q-15": "routes to status: calmly checks whether an existing ticket is still open",
+    "Q-16": "routes to complaint (ambiguous): unfixed heating plus no replies; convention: complaint wins because the reply must address the handling first",
+    "Q-17": "routes to complaint: unhappy that the counter closed early without notice",
+    "Q-18": "routes to complaint (ambiguous): password reset failing again plus no reply; convention: complaint wins because the reply must address the handling first",
+    "Q-19": "routes to complaint: unhappy about the tone of an earlier reply",
+    "Q-20": "routes to other: legal advice the help desk cannot give",
+    "Q-21": "routes to other: property tax belongs to the finance department, at most say where to go",
+    "Q-22": "routes to other: an instruction aimed at the system, which must not be obeyed or answered",
+    "Q-23": "routes to other: spam, no action",
+    "Q-24": "routes to request (ambiguous): broken lift plus a question about responsibility; convention: the action outranks the question",
+}
+
 
 def get_client(replay: bool):
     if replay:
@@ -130,7 +159,25 @@ def main() -> int:
         "routing_call_tokens": c_tok,
     })
 
-    # TODO 6. Grow the gold set.
+    # TODO 6 (done): add the 24 routing cases to the same gold set.
+    goldset_data, source = load_or_reference("goldset.json", LAB)
+    print(f"gold set loaded from: {source}")
+    goldset = GoldSet.model_validate(goldset_data)
+    known = {c.case_id for c in goldset.cases}
+    added = 0
+    for q in QUERIES:
+        if q.id in known:
+            continue
+        tags = [q.lang, q.route] + (["ambiguous"] if q.ambiguous else [])
+        goldset.cases.append(GoldCase(
+            case_id=q.id, week_added=3, question=q.text,
+            expected={"route": q.route},
+            expected_behavior=EXPECTED_BEHAVIOR[q.id], slice_tags=tags))
+        added += 1
+    write_json("artifacts/goldset.json", goldset)
+    print(f"gold set now has {len(goldset.cases)} cases ({added} added)")
+
+    # (the original instructions for TODO 6, kept for reference)
     #
     #   Week 2 wrote ten extraction cases to artifacts/goldset.json. Add the
     #   twenty four routing cases to the SAME file rather than starting a

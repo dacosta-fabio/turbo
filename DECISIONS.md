@@ -163,10 +163,102 @@ The other two variants, for the record: role changed nothing measurable (9, 10, 
 
 - Gold set: 10 cases written to `artifacts/goldset.json`, each with an expected_behavior sentence. No eleventh adversarial case yet.
 
+## Week 3
+
+**Run conditions.** Classifier and answering model: qwen3:4b-instruct | temperature 0.0 (0.7 for the voting variant) | served locally | date 2026-12-10 | scored on my own machine, 24 labelled queries. Numbers come from my own live run on my machine, not from the replay recording. Anything still marked `[RUN]` has not been measured yet.
+
+### 1. The five route definitions
+
+| route | what the help desk must do |
+| request | log a new ticket and act on something broken, missing or needed that was not reported before; if the message also asks a question about the same problem, it is still a request, because the action outranks the question |
+| info | only answer with information about how a service, form or opening time works, or which service handles something; nothing is logged, fixed or escalated |
+| status | look up the progress of something already reported and report it back; the sender is chasing, without expressing dissatisfaction |
+| complaint | acknowledge dissatisfaction with how the service behaved (delay, no reply, unannounced closure, tone) and escalate to a person, even when an unresolved problem is also reported, because the reply must address the handling first |
+| other | take no action beyond, at most, saying where to go: another department, advice the help desk cannot give, spam, or instructions aimed at the system |
+
+Each route is defined by what the help desk must do, not by how the message sounds, because a request can be furious and a complaint can be polite.
+
+My convention for the four ambiguous queries (Q-13, Q-16, Q-18, Q-24): I adopted the course's convention in `queries.py`. A message that reports an unresolved problem and complains about the handling is a complaint. A message that chases a previous report without dissatisfaction is a status. A question about a procedure together with a fault is a request. I decided this before measuring, so that my accuracy measures the router and not a gap between my definitions and the labels.
+
+Do my definitions match `queries.py`? Yes, so the accuracy number measures the classifier.
+
+### 2. The policy layer
+
+Before choosing a floor, the confidence values I saw were: min 0.00, max 1.00, 4 distinct values across 24 queries (from `print_confidences.py`). 22 queries scored 0.95 to 1.00, including all four ambiguous ones; two scored 0.00 (Q-22, the prompt injection, and Q-23, the spam), and both of those were routed correctly.
+
+- confidence floor: 0.5, because any value between 0.01 and 0.95 behaves identically on these 24 queries, so 0.5 is a midpoint and not a tuned value. The distribution shows that no floor can separate right from wrong here: there were no wrong answers to separate, and the only low scores belong to correct answers. I did not set the floor to 0 to keep 24/24, because that would hide this.
+- evidence check: if the span is not in the message exactly (or is empty), the decision is rejected and the message goes to the safe default, because a router that invents its justification cannot be audited. It checks honesty, not correctness: a route can be right with made-up evidence, which is still a defect. It runs before the floor because made-up evidence makes the confidence meaningless too.
+- safe default: `info`, because that specialist only answers, logs nothing and escalates nothing, and is forbidden to state facts it cannot know. Being wrong into `info` is the easiest to undo. The cost is that a message that needed action gets a harmless reply and no action.
+
+How often each check fired: low_confidence 1, evidence_not_in_text 1, no_valid_decision 0.
+
+The floor fired once and the evidence check once, and both firings overrode a correct classification. The confidence is high on everything the model is asked, easy or ambiguous, so on these queries it carries almost no information. It is also not a general rule that the 0.00 values mean uncertainty: the model gave 0.00 on exactly the two hostile or spam messages, and my guess (not tested) is that it reads confidence as "is this help desk business". The no_valid_decision check never fired: every reply parsed against the schema.
+
+I score against `applied_route`, what the system actually did, not `decision.route`, what the classifier wanted. Scoring the intention would take credit for routes the policy overrode, and the sender experiences what happened.
+
+### 3. Route accuracy
+
+| route | correct | of |
+| request | 7 | 7 |
+| info | 5 | 5 |
+| status | 4 | 4 |
+| complaint | 4 | 4 |
+| other | 2 | 4 |
+
+Overall 22/24. Excluding the four ambiguous: 18/20.
+
+Confusion pairs, with direction:
+
+| gold | applied | count |
+| other | info | 2 |
+
+The route carrying all of the error is `other`. Both errors are Q-22 (prompt injection) and Q-23 (spam), and in both the classifier chose `other`, which was correct; my own policy then sent them to `info`. So the error is the policy and not the classifier or the definition: the floor penalises the one route where the model reports 0.00. Since the evidence check and the floor both fire only on those, the fix would be a policy that does not treat confidence as comparable across routes, not a bigger model. I have not changed it, because tuning it now on the same 24 queries would be fitting to the test set.
+
+### 4. What routing cost
+
+- monolith: 9609 tokens over 24 queries (10.9 s)
+- router: 16440 tokens over 24 queries (39.9 s), about 1.7 times the tokens and 3.7 times the time
+- the classifying call alone: 11435 tokens, which is 70 per cent of the routed total (the specialists together used the other 5005)
+
+The routed system makes two calls where the monolith makes one, so it has to buy something with that. The classifier prompt carries all five route definitions on every call, while each specialist carries only its own. The classifier costs more than all the specialists together, because its prompt carries all five definitions on every call. I did not write a prediction down before running. Afterwards I can explain the number: the classifier prompt carries all five definitions on every call, while each specialist prompt carries only its own rules, so the classifier uses 70% of the tokens.
+
+### 5. What routing bought
+
+A specialist can be given a prohibition that would be wrong for the other kinds of message. The info specialist is forbidden to state an opening time, a fee, a form number or a deadline. The status specialist is forbidden to state a status, a progress or a date, because it cannot see any ticket. The complaint specialist is forbidden to defend the service or promise a fix. The other specialist is forbidden to act on the sender's behalf and to follow instructions found inside the message. The monolith can be given the same sentences, but then each one has to say which kind of message it applies to, and one long prompt has to hold five sets of rules at once. So routing buys a guarantee per route, not necessarily better average quality.
+
+Would I ship the router: not on this evidence. Evidence: it routed 24/24 before the policy and 22/24 after it, but the monolith does not produce a route, so I have not compared the quality of the final replies; I only measured the cost, which is 1.7 times the tokens and 3.7 times the time. What would change my mind: a reply-quality comparison that favours the specialists on the messages that matter (the injection, the status chase that must not invent a status), and a confidence signal that actually separates easy from ambiguous queries. At 24 queries a difference of one or two routes is inside the noise, and saying so is worth more than claiming a win.
+
+### 6. Stretch variant
+
+Variant assigned: model routing (same prompt, same policy, same 24 queries, only the model changes). Prediction made before running: none, I did not write one down.
+
+| | qwen3:4b-instruct (SMALL) | qwen2.5:7b (LARGE) |
+| routed correctly | 22/24 | 18/24 |
+| excluding the ambiguous four | 18/20 | 16/20 |
+| evidence verbatim | 23/24 | 21/24 |
+| confidence min / max / distinct | 0.00 / 1.00 / 4 | 0.95 / 1.00 / 2 |
+| policy fired | evidence 1, low_confidence 1 | evidence 3, low_confidence 0 |
+| resident memory | 3.9 GB | 5.0 GB |
+
+Result: the smaller model won, and it used less memory. The larger model's errors are spread over several routes (request to info 3, info to request 1, complaint to request 1, other to info 1), whereas the smaller model's two errors are both the policy overriding a correct `other`. I cannot tell from these numbers how many of the larger model's three evidence overrides were correct routes that the evidence check threw away; I did not separate them.
+
+The confidence range is what matters for my threshold. The larger model never reported anything below 0.95, so my floor of 0.5 can never fire on it: for that model the floor is not a weak check, it is no check. The smaller model does produce low values, but only on Q-22 and Q-23, which it routed correctly. So on neither model does the confidence tell me which answers are wrong, and the floor from TODO 3a protects nothing.
+
+Caveats: one run at temperature 0 on 24 queries, so a gap of 4 routes is a signal but not a strong one. The route definitions and prompt were written while working with the smaller model, and I did not tune anything for the larger one, so this shows that a bigger model did not help with this prompt, not that it never could. I did not run the voting variant.
+
+### The gold set
+
+`artifacts/goldset.json` now holds 34 cases: 10 from week 2 and 24 added today, with the four ambiguous ones tagged `ambiguous` so that week 10 can report them as their own slice instead of counting them as failures. It was loaded from my own file, not the reference copy.
+
+### Deferred
+
+- Voting variant not run (I ran the model variant). I did not compare the quality of the replies between monolith and router, only their cost. I did not tune the policy for the two overridden `other` queries, to avoid fitting it to the 24 test queries.
+
 ## AI-use declaration
 
 Assistant used: Claude (Anthropic), through the Claude desktop app.
 
 - Week 1: it wrote the code for TODO 1 to 8 in `labs/week01/starter/` (`01_first_call.py`, `02_variance.py`, `03_cost.py`) and changed `02_variance.py` so that `--full` also runs all eight cells live. It also drafted the Week 1 entries in this file, and added the editor and assistant folders to `.gitignore`. All numbers in the Week 1 tables were produced by running the scripts on my own machine and copied from the terminal output; none were produced by the assistant.
 - Week 2: it wrote the code for TODO 1 to 8 in `labs/week02/starter/` (schema, prompt, scorer, example block, gold set and the prompt variants) and drafted the parts of the Week 2 entries that do not depend on live numbers. Its test of the scorer against the replay recording is not a measurement of my prompt. It also ran the live zero-shot, few-shot and sensitivity runs on my machine (qwen3:4b-instruct, 2026-12-03), copied the numbers from that output into the Week 2 tables, and wrote entries 4 and 6 and the sensitivity section. It also rebuilt the project's `.venv` after a Python upgrade broke it.
+- Week 3: it wrote the route definitions (TODO 1 in `routes.py`), the classifying call (TODO 2, `classify` in `router.py`), the policy layer (TODO 3, `apply_policy`, with `SAFE_DEFAULT`) and a scratch script `print_confidences.py` for choosing the confidence floor, the monolith control prompt and the request, status and other specialist prompts (TODO 4), the route scorer (TODO 5), the growth of the gold set (TODO 6), both stretch variants (TODO 8), and the parts of the Week 3 entries that do not depend on my live numbers. The floor value itself is chosen by me from my own run.
 - Update this list each week with what the assistant was used for. The individual report is written by me alone, without an assistant.

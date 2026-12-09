@@ -1,0 +1,79 @@
+{
+  "qwen3:4b-instruct": {
+    "hits": 22,
+    "total": 24,
+    "unambiguous": [
+      18,
+      20
+    ],
+    "per_route": {
+      "request": [
+        7,
+        7
+      ],
+      "info": [
+        5,
+        5
+      ],
+      "status": [
+        4,
+        4
+      ],
+      "complaint": [
+        4,
+        4
+      ],
+      "other": [
+        2,
+        4
+      ]
+    },
+    "evidence_verbatim": 23,
+    "confidence_min": 0.0,
+    "confidence_max": 0.999,
+    "confidence_distinct": 4,
+    "policy_fired": {
+      "evidence_not_in_text": 1,
+      "low_confidence": 1
+    },
+    "resident_gb": 3.9
+  },
+  "qwen2.5:7b": {
+    "hits": 18,
+    "total": 24,
+    "unambiguous": [
+      16,
+      20
+    ],
+    "per_route": {
+      "request": [
+        4,
+        7
+      ],
+      "info": [
+        4,
+        5
+      ],
+      "status": [
+        4,
+        4
+      ],
+      "complaint": [
+        3,
+        4
+      ],
+      "other": [
+        3,
+        4
+      ]
+    },
+    "evidence_verbatim": 21,
+    "confidence_min": 0.95,
+    "confidence_max": 1.0,
+    "confidence_distinct": 2,
+    "policy_fired": {
+      "evidence_not_in_text": 3
+    },
+    "resident_gb": 5.0
+  }
+}
