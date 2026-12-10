@@ -15,15 +15,16 @@ scorer does nothing.
 from __future__ import annotations
 
 import argparse
+import time
 
-from agent import SYSTEM, run_task
+from agent import SYSTEM, Run, run_task
 from scoring import report, score_all
 from tasks import TASKS
 
 from project.contracts import GoldCase, GoldSet
 from project.fixtures import ReplayClient, load_or_reference
 from project.models import BASE_URL, API_KEY, LARGE
-from project.trace import write_json
+from project.trace import TraceRecorder, local_conditions, write_json
 
 LAB = "week04_react_tool_use"
 
@@ -37,6 +38,38 @@ def get_client(replay: bool):
     return OpenAI(base_url=BASE_URL, api_key=API_KEY)
 
 
+# The baseline: the same ten questions, no handbook and no tools. Without it
+# nobody can say the loop improved anything.
+NO_TOOL_SYSTEM = (
+    "You answer questions for the help desk of Remerbaach, a Luxembourg "
+    "commune. You have no handbook and no tools. Answer in under eighty "
+    "words.")
+
+
+def run_baseline(client, task, model: str) -> Run:
+    run = Run(task_id=task.id, steps=1)
+    rec = TraceRecorder(
+        week=4, case_id=task.id, user_input=task.question,
+        conditions=local_conditions(model, temperature=0.0,
+                                    system="no-tools"))
+    t0 = time.perf_counter()
+    with rec.step("model", model) as span:
+        reply = client.chat.completions.create(
+            model=model, temperature=0.0, max_tokens=400,
+            messages=[{"role": "system", "content": NO_TOOL_SYSTEM},
+                      {"role": "user", "content": task.question}])
+        usage = getattr(reply, "usage", None)
+        span.tokens(getattr(usage, "prompt_tokens", 0) or 0,
+                    getattr(usage, "completion_tokens", 0) or 0)
+    run.answer = (reply.choices[0].message.content or "").strip()
+    run.tokens = (getattr(usage, "prompt_tokens", 0) or 0) + \
+                 (getattr(usage, "completion_tokens", 0) or 0)
+    run.seconds = time.perf_counter() - t0
+    rec.finish(output=run.answer, outcome="ok", steps=1, tool_calls=[],
+               cap_fired=None, saw_injection=False, tokens=run.tokens)
+    return run
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--replay", action="store_true")
@@ -48,8 +81,11 @@ def main() -> int:
 
     client = get_client(args.replay)
 
-    runs = [run_task(client, t, model=args.model, max_steps=args.max_steps)
-            for t in TASKS]
+    if args.no_tools:
+        runs = [run_baseline(client, t, args.model) for t in TASKS]
+    else:
+        runs = [run_task(client, t, model=args.model,
+                         max_steps=args.max_steps) for t in TASKS]
     board = score_all(TASKS, runs)
     print(report(board, runs))
 
@@ -60,8 +96,14 @@ def main() -> int:
         print(f"  [{mark}] {task.id}  steps {run.steps}  "
               f"{run.seconds:5.1f}s  tools={run.tool_calls}")
 
-    write_json("artifacts/week04_agent.json", {
+    # The default run keeps the name the course expects; any other run gets
+    # a suffix so that it does not overwrite it.
+    suffix = ("" if args.model == LARGE.name
+              else "_" + args.model.replace(":", "-"))
+    suffix += "_notools" if args.no_tools else ""
+    write_json(f"artifacts/week04_agent{suffix}.json", {
         "model": args.model, "max_steps": args.max_steps,
+        "no_tools": args.no_tools, "no_search": board.no_search,
         "passed": board.passed, "total": board.total,
         "failed": board.failed_ids,
         "tool_abuse": board.tool_abuse, "invented": board.invented,

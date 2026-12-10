@@ -13,6 +13,7 @@ code. The spine is how it gets kept.
 ## What is in it
 
 | File | What it is for | First used |
+| --- | --- | --- |
 | `project/contracts.py` | The artifacts that cross week boundaries, as schemas | Week 1 |
 | `project/trace.py` | Recording one run, and reading runs back | Week 1 |
 | `project/models.py` | The local models, addressed by role rather than by name | Week 1 |

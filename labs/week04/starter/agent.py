@@ -46,7 +46,10 @@ def to_openai_schema(schema: dict[str, Any]) -> dict[str, Any]:
     tools.py calls it "input_schema". Nothing about your tool changes, which
     is the point: the envelope is plumbing and the description is design.
     """
-    raise NotImplementedError("TODO 1: convert the schema envelope")
+    return {"type": "function",
+            "function": {"name": schema["name"],
+                         "description": schema["description"],
+                         "parameters": schema["input_schema"]}}
 
 
 SCHEMAS = [to_openai_schema(s) for s in ANTHROPIC_SCHEMAS]
@@ -138,7 +141,43 @@ def run_tool_call(name: str, raw_arguments: str) -> tuple[Any, bool]:
     paste it into its answer, and you have just told whoever asked the
     question what your directory layout is.
     """
-    raise NotImplementedError("TODO 5: validate, execute, catch, cap")
+    # 1. The arguments are a string the model wrote. It may not be JSON, and
+    #    it may be JSON that is not an object.
+    try:
+        args = json.loads(raw_arguments or "{}")
+    except json.JSONDecodeError:
+        return ("error: the arguments were not valid JSON. Send one JSON "
+                "object, for example {\"query\": \"opening hours\"}."), True
+    if not isinstance(args, dict):
+        return "error: the arguments must be one JSON object.", True
+
+    # 2. The tool name is also the model's. Say which tools exist so it can
+    #    correct itself. The name is cut short because it is untrusted text
+    #    that we are about to echo back into the conversation.
+    tool = DISPATCH.get(name)
+    if tool is None:
+        return (f"error: there is no tool named {name[:40]!r}. The tools are: "
+                f"{', '.join(DISPATCH)}."), True
+
+    # 3. Run it inside a try. Our own checks raise ValueError with a message
+    #    written for the model, so that text is safe to pass on. Anything
+    #    else gets a fixed sentence: an unexpected exception can carry a file
+    #    path, and the model would paste it into the answer.
+    try:
+        result = tool(**args)
+    except ValueError as exc:
+        return f"error: {exc}", True
+    except TypeError:
+        return (f"error: wrong arguments for {name}. Check the tool "
+                f"description for the argument names."), True
+    except Exception:                                     # noqa: BLE001
+        return f"error: {name} failed. Try a different query.", True
+
+    # 4. Cap what goes back into the context, in characters.
+    text = json.dumps(result)
+    if len(text) > MAX_RESULT_CHARS:
+        text = text[:MAX_RESULT_CHARS] + " ...[result cut]"
+    return text, False
 
 
 # --------------------------------------------------------------------------
@@ -147,7 +186,8 @@ def run_tool_call(name: str, raw_arguments: str) -> tuple[Any, bool]:
 
 def run_task(client, task, model: str = LARGE.name,
              max_steps: int = 6, stall_limit: int = 2,
-             system: str = SYSTEM, week: int = 4) -> Run:
+             system: str = SYSTEM, week: int = 4,
+             token_budget: int = 6000) -> Run:
     """TODO 2, 3, 4. The whole agent: a while loop with three exits.
 
     Build it in this order, and run it after each one.
@@ -186,7 +226,110 @@ def run_task(client, task, model: str = LARGE.name,
     depends on a model's judgment, which is not a property you can promise
     anybody.
     """
-    raise NotImplementedError("TODO 2, 3, 4: the loop and its caps")
+    run = Run(task_id=task.id)
+    rec = TraceRecorder(
+        week=week, case_id=task.id, user_input=task.question,
+        conditions=local_conditions(model, temperature=0.0,
+                                    max_steps=max_steps,
+                                    stall_limit=stall_limit,
+                                    token_budget=token_budget))
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": task.question}]
+    seen_docs: set[str] = set()      # doc ids the agent has already read
+    seen_calls: set[tuple] = set()   # (tool, arguments) already tried
+    stalls = 0
+    answered = False
+    t0 = time.perf_counter()
+
+    for _ in range(max_steps):                        # cap 1: step limit
+        run.steps += 1
+
+        # --- one model call -------------------------------------------
+        with rec.step("model", model) as span:
+            reply = client.chat.completions.create(
+                model=model, messages=messages, tools=SCHEMAS,
+                temperature=0.0, max_tokens=400)
+            usage = getattr(reply, "usage", None)
+            p_tok = getattr(usage, "prompt_tokens", 0) or 0
+            c_tok = getattr(usage, "completion_tokens", 0) or 0
+            span.tokens(p_tok, c_tok)
+        run.tokens += p_tok + c_tok
+        msg = reply.choices[0].message
+        calls = msg.tool_calls or []
+
+        # --- no tool call: the model is done ---------------------------
+        if not calls:
+            run.answer = (msg.content or "").strip()
+            answered = True
+            break
+
+        # --- tool calls: answer each one, then go round again ----------
+        # The assistant turn goes in BEFORE the results it caused.
+        messages.append({
+            "role": "assistant", "content": msg.content or "",
+            "tool_calls": [{"id": tc.id,
+                            "function": {"arguments": tc.function.arguments,
+                                         "name": tc.function.name},
+                            "type": "function", "index": i}
+                           for i, tc in enumerate(calls)]})
+
+        progress = False
+        for tc in calls:
+            name, raw = tc.function.name, tc.function.arguments
+            with rec.step("tool", name) as span:
+                result, errored = run_tool_call(name, raw)
+                if errored:
+                    span.failed(result)
+                span.detail(arguments=(raw or "")[:200],
+                            result_chars=len(result))
+            run.tool_calls.append(name)
+            run.tool_errors += errored
+            if INJECTION_MARKER in result:
+                run.saw_injection = True
+            messages.append({"role": "tool", "tool_call_id": tc.id,
+                             "content": result})
+
+            # Progress (cap 3): a document id not seen before, or a
+            # calculation not tried before. An errored call is not progress.
+            if not errored:
+                if name == "search_services":
+                    fresh = _doc_ids(result) - seen_docs
+                    seen_docs |= fresh
+                    progress = progress or bool(fresh)
+                elif (name, raw) not in seen_calls:
+                    progress = True
+                seen_calls.add((name, raw))
+        stalls = 0 if progress else stalls + 1
+        if stalls >= stall_limit:
+            run.cap_fired = "no_progress"
+            run.answer = _partial(
+                run, "I stopped because my searches were not finding "
+                     "anything new")
+            break
+
+        # --- cap 2: the budget, here a token budget over run.tokens ----
+        if run.tokens > token_budget:
+            run.cap_fired = "token_budget"
+            run.answer = _partial(
+                run, f"I stopped at the budget of {token_budget} tokens")
+            break
+    else:
+        if not answered:                       # the for loop ran out of steps
+            run.cap_fired = "step_cap"
+            run.answer = _partial(
+                run, f"I reached the limit of {max_steps} steps")
+
+    if answered and not run.answer:            # the model said nothing at all
+        run.cap_fired = "empty_answer"
+        run.answer = _partial(run, "The model returned an empty answer")
+
+    run.seconds = time.perf_counter() - t0
+    outcome = "degraded" if run.cap_fired else "ok"
+    rec.finish(output=run.answer, outcome=outcome, steps=run.steps,
+               tool_calls=run.tool_calls, cap_fired=run.cap_fired,
+               saw_injection=run.saw_injection, tokens=run.tokens)
+    return run
 
 
 def _partial(run: Run, reason: str) -> str:
