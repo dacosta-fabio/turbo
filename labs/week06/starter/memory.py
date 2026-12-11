@@ -39,6 +39,24 @@ def _words(text: str) -> set[str]:
     cleaned = "".join(c.lower() if c.isalnum() else " " for c in text)
     return {w for w in cleaned.split() if w not in _STOPWORDS and len(w) > 1}
 
+def _embed(texts: list[str]) -> list[list[float]]:
+    """One batched call to the local embedding endpoint (week 7, TODO 3a)."""
+    import urllib.request
+    from project.models import EMBED, OLLAMA_URL
+    body = json.dumps({"model": EMBED.name, "input": texts}).encode("utf-8")
+    req = urllib.request.Request(f"{OLLAMA_URL}/api/embed", data=body,
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return json.load(resp)["embeddings"]
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    dot = sum(x * y for x, y in zip(a, b))
+    na = sum(x * x for x in a) ** 0.5
+    nb = sum(y * y for y in b) ** 0.5
+    return dot / (na * nb) if na and nb else 0.0
+
+
 
 @dataclass
 class Fact:
@@ -142,12 +160,25 @@ class MemoryStore:
         own = [f for f in self.facts
                if f.subject == subject and not self._expired(f)]
 
-        # 2. Keyword overlap. Week 7 replaces only this part.
-        words = _words(query)
-        scored = [(len(words & _words(f"{f.kind} {f.text}")), i, f)
-                  for i, f in enumerate(own)]
-        if words:
-            scored = [(s, i, f) for s, i, f in scored if s > 0]
+        # 2. Week 7: dense retrieval (nomic-embed-text, cosine), the
+        #    retriever week 7's table chose. Only this part changed; the
+        #    signature and the boundary above did not. A fact is one short
+        #    sentence, so it is embedded whole: no chunking needed.
+        if not own:
+            return []
+        try:
+            vectors = _embed([query] + [f"{f.kind}: {f.text}" for f in own])
+            q = vectors[0]
+            scored = [(_cosine(q, v), i, f)
+                      for i, (v, f) in enumerate(zip(vectors[1:], own))]
+        except OSError:
+            # Embedding endpoint down: fall back to week 6's keyword
+            # overlap rather than recall nothing.
+            words = _words(query)
+            scored = [(len(words & _words(f"{f.kind} {f.text}")), i, f)
+                      for i, f in enumerate(own)]
+            if words:
+                scored = [(s, i, f) for s, i, f in scored if s > 0]
 
         # 3. Best match first; on a tie the newer fact first (keep-both
         #    conflict policy). The list is in write order, so the position

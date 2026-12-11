@@ -109,6 +109,38 @@ def main() -> int:
     # measurement is for checking. You have just falsified a claim in your
     # own gold set, on your own data, and the right response is to fix the
     # claim rather than to quietly score around it.
+    #
+    # ---- My answers (nomic-embed-text, 768 dims, size 600 / overlap 80,
+    # ---- 84 chunks, k=5, Chroma cosine, live, 2026-12-11) -------------
+    #
+    # 4a. Easy task, not a good pipeline. Ten of the eleven answerable
+    #     questions name one section of a 10-document corpus in words close
+    #     to its heading, and the dense ranks do not move at all between
+    #     chunk sizes 300, 600 and 1200, so the table cannot tell a good
+    #     chunker from a bad one: it shows the task is easy.
+    #
+    # 4b. Q05 fails on both (dense 22, keyword 14; recall@5 0.00). It is
+    #     compositional: "I moved here AND I own a car" needs RB-ARRIVEE
+    #     ::Deadline and RB-VIGNETTE::How to apply. One query becomes one
+    #     vector, which lands near "Who must declare" and the shuttle bus,
+    #     not near either gold section (they rank 22 and 24). No chunk size
+    #     fixes it: the sweep gives dense 30 / 22 / 20, never the top 5,
+    #     because the two answers live in different documents and no chunk
+    #     can contain both. The fix is in the query (split it in two), not
+    #     in the chunker.
+    #
+    # 4c. Q11, "By when must I declare my dog", dense 1 against keyword 28.
+    #     The only distinctive word is "dog"; "declare" and "commune" are
+    #     repeated all over RB-ARRIVEE (the arrival declaration), so term
+    #     overlap ranks the wrong document's chunks first. The embedding
+    #     reads the question as being about a dog, which is the meaning.
+    #
+    # 5.  Q02's note claimed dense retrieval is the wrong tool for the rare
+    #     token RB-1140b. Measured: dense rank 1 at every chunk size; my
+    #     keyword search also rank 1 (it keeps "rb-1140b" whole, so the
+    #     superseded RB-1140a does not match), while the recording's keyword
+    #     ranker gave 14. Dense never lost. The note in goldset.py now says
+    #     so. Cost of finding it: one run of this script (2.6 s).
     existing, source = load_or_reference("goldset.json", lab=LAB)
     print(f"\ngold set loaded from: {source}")
     goldset = GoldSet.model_validate(existing)

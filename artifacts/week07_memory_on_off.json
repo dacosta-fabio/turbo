@@ -1,0 +1,21 @@
+{
+  "model": "qwen2.5:7b",
+  "rows": [
+    {
+      "mode": "memory off",
+      "turns": 2,
+      "requests": 2,
+      "tokens": 461,
+      "done": true,
+      "reply": "Bonjour Mme Muller,\n\nJe vous remercie pour votre message. Nous suivons toujours la réparation de votre chauffage dans la salle de réunion. Je vous tiendrai informée dès que nous aurons des mises à jour.\n\nSi vous avez d'autres questions, n'hésitez pas à me contacter.\n\nCordialement,\n[Votre Nom]"
+    },
+    {
+      "mode": "memory on",
+      "turns": 1,
+      "requests": 2,
+      "tokens": 855,
+      "done": true,
+      "reply": "Bonjour M. Muller,\n\nVotre problème concernant le chauffage dans la salle de réunion a bien été enregistré. Nous suivons actuellement cette situation et nous vous tiendrons informé des progrès.\n\nCordialement,\n[Votre assistant]"
+    }
+  ]
+}

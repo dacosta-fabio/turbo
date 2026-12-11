@@ -30,6 +30,11 @@ class Chunk:
     def key(self) -> tuple[str, str]:
         return (self.doc_id, self.section)
 
+    @property
+    def section_key(self) -> str:
+        """DOC-ID::Section, the form goldset.resolve() compares against."""
+        return f"{self.doc_id}::{self.section}"
+
 
 def chunk_sections(sections: list[Section], size: int = 600,
                    overlap: int = 80) -> list[Chunk]:
@@ -52,7 +57,29 @@ def chunk_sections(sections: list[Section], size: int = 600,
     drop text between chunks or repeat almost all of it, and both look fine
     until a number goes missing from the middle of a section.
     """
-    raise NotImplementedError("TODO 1: chunk, keeping doc_id and section")
+    if not 0 <= overlap < size:
+        raise ValueError(f"overlap {overlap} must be in [0, size {size})")
+    stride = size - overlap      # how far each window moves forward
+
+    chunks: list[Chunk] = []
+    for sec in sections:
+        body = sec.text
+        # Window starts: 0, stride, 2*stride, ... until the window reaches
+        # the end. A section shorter than `size` gives exactly one chunk.
+        starts = list(range(0, max(len(body) - overlap, 1), stride))
+        for n, start in enumerate(starts):
+            piece = body[start:start + size].strip()
+            if not piece:
+                continue
+            chunks.append(Chunk(
+                chunk_id=f"{sec.doc_id}::{sec.section}::{n:02d}",
+                doc_id=sec.doc_id,
+                section=sec.section,
+                # The heading goes first: it is often the only place the
+                # topic word appears ("Fees", "Green waste").
+                text=f"{sec.section}\n{piece}",
+            ))
+    return chunks
 
 
 def load_chunks(size: int = 600, overlap: int = 80) -> list[Chunk]:

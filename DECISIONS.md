@@ -454,6 +454,8 @@ Memory on cost more tokens (+182, the tool schema and the tool round trip) and s
 
 So the store worked and the retrieval did not: keyword overlap only finds facts that share a word with whatever the model decided to ask. This is the case for week 7's embeddings. It is also a case for the agent asking for the resident's profile facts (like language) on every call regardless of the query. One deterministic run is one observation, not a rate.
 
+**Correction, 2026-12-11 (found in week 7).** The diagnosis above is wrong about the tool call. Re-running the same script with a spy on `MemoryStore.search` (qwen2.5:7b, temperature 0, three runs) showed the model calling `recall(subject="problem report", query="A. Muller")`, arguments swapped, every time. The subject boundary then correctly returned nothing. The week 6 run gave the identical reply, word for word, at the identical 643 tokens, and that reply mentions no heater, which it would have if the heater fact had come back. So the week 6 run almost certainly swapped them too, and the call I wrote above was what I assumed, not what I logged. The real first failure was the tool's parameter names, not retrieval. Renaming the tool's parameters to `resident_name` and `what_to_look_for`, with one example each, fixed the call; week 7 entry 7 has the numbers. Lesson: log tool arguments, never infer them from the result.
+
 ### 5. The protocol, at the wire
 
 `02_stateless.py`, 2026-12-11, the identical raw `tools/list` request (JSON-RPC 2.0, with `protocolVersion`, `clientInfo` and `clientCapabilities` in `_meta`) sent to the same server in both modes:
@@ -492,6 +494,99 @@ Ran `03_a2a.py` on 2026-12-11. The client reads the card's `skills` list. Questi
 - The authorization check on handles (homework): today anyone holding a handle can read a case or forget a fact.
 - The two-writers race from entry 3 is named, not fixed.
 
+## Week 7
+
+**Run conditions.** embedding model: nomic-embed-text:latest (via Ollama `/api/embed`) | dimensionality: 768 | chunk size: 600 characters | overlap: 80 | k: 5 | store: Chroma 1.5.9, ephemeral, cosine | date: 2026-12-11 | table from: my own index (live), not the recording. Python 3.14.10 (the venv was rebuilt from 3.15 because chromadb's dependency onnxruntime has no 3.15 wheels).
+
+### 1. The chunker
+
+size 600, overlap 80, because the median section is 592 characters (56 sections, 221 to 1,224), so at 600 about half the sections stay whole (one section, one chunk, one topic) and the rest split into two or three. The 80-character overlap keeps a sentence that straddles a cut readable in at least one chunk. The section heading is prepended to every chunk, and every chunk keeps its doc_id and section, so the gold set scores any size. Windows stop once the remaining text is already inside the previous chunk's overlap, which is why I get 84 chunks where the recording has 95 (no tiny duplicate tail chunks). Checked: every character of every section is inside some chunk.
+
+### 2. The index
+
+84 chunks, 768 dimensions, 0.8 to 0.9 seconds for one full indexing run (embedding in batches of 32 plus the Chroma insert, measured three times). The whole script, index plus both retrievers on all twelve questions, takes 2.6 s.
+
+### 3. The table
+
+| qid | dense rank | keyword rank | recall@5 | tags |
+| --- | --- | --- | --- | --- |
+| Q01 | 1 | 3 | 1.00 | distractor, superseded |
+| Q02 | 1 | 1 | 1.00 | rare-token |
+| Q03 | 1 | 1 | 1.00 | easy |
+| Q04 | 1 | 1 | 1.00 | vocabulary |
+| Q05 | 22 | 14 | 0.00 | multi-document |
+| Q06 | 1 | 6 | 1.00 | negation |
+| Q07 | 1 | 2 | 1.00 | easy |
+| Q08 | 1 | 1 | 1.00 | numeric |
+| Q09 | 1 | 1 | 1.00 | distractor |
+| Q10 | 1 | 1 | 1.00 | easy |
+| Q11 | 1 | 28 | 1.00 | easy |
+| Q12 | unanswerable | - | - | unanswerable |
+
+recall@5 is the dense retriever's, over sections. Dense puts the gold chunk at rank 1 on 10 of 11 answerable questions, beats keyword on 4 (Q01, Q06, Q07, Q11), and loses on 1 (Q05, where both fail). Keyword search is term overlap on lowercased words with a short stop list, hyphenated codes kept whole, ties broken by chunk_id.
+
+Q12 (unanswerable): the store still returns k chunks. The top one ("RB-TRANSPORT::Fares") has cosine similarity 0.595, against 0.776 for the easy Q03. That gap hints that a similarity floor could support a refusal, but it is one pair of numbers, not a threshold.
+
+### 4. Good pipeline, or easy task?
+
+Easy task: ten of eleven questions ask about one section of a ten-document corpus in words close to its heading, and the dense ranks do not move at all between chunk sizes 300, 600 and 1200, so this table cannot tell a good chunker from a bad one.
+
+### 5. The question that fails on both
+
+Question: Q05, "I have just moved to Remerbaach and I own a car. What do I have to do at the commune?". Dense rank 22, keyword rank 14, recall@5 0.00.
+
+Why it fails: it is compositional. The answer is in two sections of two documents (RB-ARRIVEE::Deadline and RB-VIGNETTE::How to apply). One query becomes one vector, and that vector lands between the two topics, nearest to "Who must declare", the shuttle bus and the arrival intro (dense top 5), with the two gold sections at ranks 22 and 24. Keyword search matches "commune", "moved" and "Remerbaach" all over the arrival document's other sections.
+
+Would any chunk size fix it? No, because no chunk can hold two documents. The sweep confirms it: dense 30, 22, 20 at sizes 300, 600, 1200, never near the top 5. The fix belongs in the query (split it into "I moved here" and "I own a car", retrieve for each, merge), not in the chunker.
+
+### 6. The gold-set correction
+
+The note said: RB-1140b is "rare, exact, and semantically empty, so dense retrieval is the wrong tool for it and keyword search is the right one".
+
+My measurement said: dense rank 1 at sizes 300, 600 and 1200. My keyword search also ranks it 1, but only because my tokenizer keeps `rb-1140b` whole, so the superseded page's `RB-1140a` does not match. Splitting on the hyphen still gives 1, since `1140b` differs from `1140a`. The course recording's keyword ranker gave 14. Dense never lost. The token is not semantically empty in context: the gold chunk also says "form" and "application" and carries the heading "How to apply".
+
+The corrected note (in `labs/week07/starter/goldset.py`, Q02): the claim is false on nomic-embed-text; dense ranks the gold chunk first at every chunk size; keyword only ties when the tokenizer keeps the code whole; the tag stays as the question where the prediction failed.
+
+What it cost to find this: one run of `01_retrieve.py`, 2.6 seconds. What it would have cost not to find it: a hybrid-retrieval stretch built on the premise that keyword search rescues this question, which it does not.
+
+Also, which question dense beats keyword by the most: Q11, "By when must I declare my dog?", dense 1 against keyword 28 (34 at size 300). Its only distinctive word is "dog". "declare" and "commune" are repeated all over RB-ARRIVEE, the arrival declaration, so term overlap ranks the wrong document first. The embedding reads the question as being about a dog.
+
+### 7. Homework: the chunk sweep, and the wiring
+
+**Sweep** (same embedder and date; overlap 80, except 40 at size 300). Dense rank / keyword rank, only the questions that move:
+
+| question | size 300 (145 chunks) | size 600 (84) | size 1200 (57) |
+| --- | --- | --- | --- |
+| Q01 | 1 / 3 | 1 / 3 | 1 / 5 |
+| Q03 | 1 / 1 | 1 / 1 | 1 / 2 |
+| Q05 | 30 / 12 | 22 / 14 | 20 / 14 |
+| Q06 | 1 / 6 | 1 / 6 | 1 / 2 |
+| Q07 | 1 / 1 | 1 / 2 | 1 / 2 |
+| Q11 | 1 / 34 | 1 / 28 | 1 / 24 |
+
+Every other question is 1 / 1 at every size. Dense never moves except on Q05, which never enters the top 5. Keyword moves in both directions: bigger chunks help Q06 (6 to 2, "free of charge" lands in the same chunk as "shuttle") and hurt Q01 (3 to 5, a bigger chunk of the superseded 2024 page collects more query terms). The mean of either column would barely move, which is why the report is by name. Index time: 1.2 s, 0.8 s, 0.7 s.
+
+**Wiring.** This repository has no `app/` package; week 6's memory lives in `labs/week06/starter/memory.py`, so that is where the retriever went. `MemoryStore.search(subject, query, k)` keeps its signature and its subject boundary (scope first, score second). Only the scoring changed: the subject's facts and the query are embedded in one batched call to nomic-embed-text and ranked by cosine similarity, newest first on a tie. A fact is one short sentence, so it is embedded whole and the chunk size does not apply. If the embedding endpoint is down, it falls back to week 6's keyword overlap rather than recall nothing. Checked on a scratch store: "which language should I reply in" now returns "prefers French" (no shared word), and another subject still gets nothing.
+
+**What it changed in week 6's experiment** (`04_memory_on_off.py`, qwen2.5:7b, temperature 0, 2026-12-11, result in `artifacts/week07_memory_on_off.json`):
+
+| | tokens | turns | done |
+| --- | --- | --- | --- |
+| memory off | 461 | 2 | yes |
+| memory on, week 6 (keyword, tool params `subject`, `query`) | 643 | 1 | no |
+| memory on, dense only (same tool) | 643 | 1 | no |
+| memory on, dense + tool params `resident_name`, `what_to_look_for` | 855 | 1 | yes |
+
+Dense alone changed nothing, because the model swapped the tool's arguments (see the week 6 correction) and the subject boundary returned nothing. With the parameters renamed, the call came out right, `recall("A. Muller", "problem reported last week")`, and the reply was in French and mentioned the heater. Both changes were needed: for that same correct call, keyword search returns only the heater fact (the query shares no word with "prefers French"), dense returns both. Honest limit: with two facts and k=3, dense returns everything the resident has; it is the keyword filter that drops facts, not dense ranking that finds them. Four hundred facts would test the ranking.
+
+**What this retrieval measurement still cannot tell me:** whether an answer generated from the retrieved chunks is right. Rank and recall say the passage arrived, not that the model used it, and the memory experiment above is an example of the gap: retrieval was fine and the tool call still failed.
+
+### Deferred
+
+- The compositional fix for Q05 (split, retrieve twice, merge) is described, not run.
+- A similarity floor for refusing Q12 is suggested by one pair of numbers, not built or measured.
+- The memory experiment is one deterministic run per row; the argument swap was seen three times in a row, which is consistency at temperature 0, not a rate.
+
 ## AI-use declaration
 
 Assistant used: Claude (Anthropic), through the Claude desktop app.
@@ -502,4 +597,5 @@ Assistant used: Claude (Anthropic), through the Claude desktop app.
 - Week 4: it wrote the code for TODO 1 to 8 in `labs/week04/starter/` (`agent.py`: schema envelope, the loop, the three caps and the tool executor; `scoring.py`: the scorer and the finding counts, plus one extra counter for tasks that needed a tool and made no call; `01_run.py`: the `--no-tools` baseline; `02_defend.py`: the three defense prompts) and drafted the parts of the Week 4 entries that do not depend on my live numbers. The prediction for the defense experiment and all measured numbers are mine.
 - Week 5: it wrote TODO 1 to 3 and 5 in `labs/week05/starter/agents.py` (the `Plan` and `Fix` schemas, `validate_plan`, the repair-once step in `propose`, and the reviewer's instructions). It also added shared model settings (temperature 0, max_tokens 1024, a 120 s timeout) after a live run hung on one request, and made `run_planned` in `01_compare.py` count a planner or fixer exception as a failed run instead of crashing. It ran the scratch experiments behind entry 1, ran the live comparison on my machine, and wrote the Week 5 entries from that output.
 - Week 6: it installed `mcp==2.0.0rc1` and wrote TODO 1 to 7 in `labs/week06/starter/` (`memory.py`: write with random handles, keep-both conflicts and 90-day retention, subject-scoped keyword search, forget; `mcp_server.py`: the five tools; `01_mcp_client.py`; `02_stateless.py`: the self-describing request and the three checks). It also wrote `04_memory_on_off.py` for entry 4, ran every script and a 400-fact measurement on my machine, and wrote the Week 6 entries from that output.
+- Week 7: it rebuilt the venv on Python 3.14 (chromadb has no 3.15 build) and wrote TODO 1 to 5 in `labs/week07/starter/` (`chunking.py`: the chunker; `metrics.py`: rank of the first gold chunk and section-level recall@k; `retrieval.py`: batched embedding, the Chroma index and keyword search; the written answers in `01_retrieve.py`; the corrected Q02 note in `goldset.py`). It ran the live table, the chunk sweep and the probes, replaced the scoring inside `MemoryStore.search` with dense retrieval, found the swapped tool arguments in week 6's experiment and renamed the tool's parameters in `04_memory_on_off.py`, and drafted the week 7 section and the week 6 correction above.
 - Update this list each week with what the assistant was used for. The individual report is written by me alone, without an assistant.

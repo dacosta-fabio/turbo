@@ -16,7 +16,10 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import urllib.request
+
+import chromadb
 
 from chunking import Chunk
 
@@ -34,7 +37,19 @@ def embed(texts: list[str], batch: int = 32) -> list[list[float]]:
     POST to f"{OLLAMA_URL}/api/embed" with a JSON body of
     {"model": EMBED_MODEL, "input": [...]} and read the "embeddings" key.
     """
-    raise NotImplementedError("TODO 3a: embed in batches")
+    vectors: list[list[float]] = []
+    for i in range(0, len(texts), batch):
+        body = json.dumps({"model": EMBED_MODEL,
+                           "input": texts[i:i + batch]}).encode("utf-8")
+        req = urllib.request.Request(
+            f"{OLLAMA_URL}/api/embed", data=body,
+            headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            vectors.extend(json.load(resp)["embeddings"])
+    if len(vectors) != len(texts):      # never silently misalign ids
+        raise RuntimeError(f"asked for {len(texts)} embeddings, "
+                           f"got {len(vectors)}")
+    return vectors
 
 
 class DenseIndex:
@@ -56,11 +71,34 @@ class DenseIndex:
         ids Chroma returns back to objects. Set self.dim so the brief's
         conditions line has something to record.
         """
-        raise NotImplementedError("TODO 3b: build the index")
+        started = time.perf_counter()
+        self.name = name
+        self.by_id = {c.chunk_id: c for c in chunks}
+        vectors = embed([c.text for c in chunks])
+        self.dim = len(vectors[0]) if vectors else 0
+
+        client = chromadb.EphemeralClient()
+        # Delete any collection of the same name first: get_or_create on a
+        # name that already exists would silently mix two chunkings.
+        if name in [c.name for c in client.list_collections()]:
+            client.delete_collection(name)
+        self.collection = client.get_or_create_collection(
+            name, metadata={"hnsw:space": "cosine"})
+        self.collection.add(
+            ids=[c.chunk_id for c in chunks],
+            embeddings=vectors,
+            metadatas=[{"doc_id": c.doc_id, "section": c.section}
+                       for c in chunks])
+        self.index_seconds = time.perf_counter() - started
 
     def search(self, query: str, k: int = 20) -> list[Chunk]:
         """Embed the query, ask the collection, map ids back to Chunks."""
-        raise NotImplementedError("TODO 3b: search the index")
+        n = min(k, len(self.by_id))
+        if n == 0:
+            return []
+        result = self.collection.query(query_embeddings=embed([query]),
+                                       n_results=n)
+        return [self.by_id[i] for i in result["ids"][0]]
 
 
 def keyword_search(chunks: list[Chunk], query: str,
@@ -74,4 +112,24 @@ def keyword_search(chunks: list[Chunk], query: str,
     Break ties deterministically, by chunk_id, or two runs of your own code
     will disagree and you will spend ten minutes blaming the embedder.
     """
-    raise NotImplementedError("TODO 3c: term-overlap search")
+    terms = _terms(query)
+    scored = []
+    for chunk in chunks:
+        overlap = len(terms & _terms(chunk.text))
+        scored.append((-overlap, chunk.chunk_id, chunk))
+    scored.sort(key=lambda t: (t[0], t[1]))     # best first, ties by id
+    return [chunk for _, _, chunk in scored[:k]]
+
+
+# Function words that every chunk contains. Without this, "the", "do" and "i"
+# decide the ranking. Deliberately short: the scorer is meant to stay crude.
+_STOP = {"a", "an", "the", "and", "or", "of", "to", "in", "on", "for", "at",
+         "by", "is", "are", "be", "i", "my", "me", "do", "does", "what",
+         "which", "who", "how", "when", "it", "that", "this", "with", "have",
+         "has", "been", "much", "must", "there", "any", "from", "as", "per"}
+
+
+def _terms(text: str) -> set[str]:
+    """Lowercase words; a hyphenated code like RB-1140b stays one term."""
+    words = re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*", text.lower())
+    return {w for w in words if w not in _STOP}

@@ -70,10 +70,17 @@ GOLD: list[GoldQuestion] = [
         "I have been asked to fill in form RB-1140b. What is it for?",
         ("RB-VIGNETTE::How to apply",),
         ("rare-token",),
-        "The query carries the string RB-1140b. Rare, exact, and "
-        "semantically empty, so dense retrieval is the wrong tool for it "
-        "and keyword search is the right one. Note that a superseded page "
-        "carries the near-identical string RB-1140a.",
+        "The query carries the string RB-1140b. The original note claimed "
+        "that a rare, exact, semantically empty token is where dense "
+        "retrieval loses and keyword search wins. Measured, that is false "
+        "here: nomic-embed-text ranks the gold chunk first at sizes 300, "
+        "600 and 1200, because the chunk also says 'form', 'application' "
+        "and carries the heading 'How to apply', so the query has meaning "
+        "beyond the token. Keyword search only ties it (rank 1) when the "
+        "tokenizer keeps RB-1140b whole and distinct from the superseded "
+        "page's RB-1140a; the course recording's keyword ranker put it at "
+        "14. The tag stays, as the question where the prediction failed. "
+        "(Corrected 2026-12-11 from my own table.)",
     ),
     GoldQuestion(
         "Q03",

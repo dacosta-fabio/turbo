@@ -71,10 +71,20 @@ async def memory_on(store: MemoryStore) -> dict:
                "what the help desk remembers about them."))
 
     @agent.tool_plain
-    def recall(subject: str, query: str, k: int = 3) -> list[str]:
+    def recall(resident_name: str, what_to_look_for: str,
+               k: int = 3) -> list[str]:
         """Return at most k remembered facts about ONE resident. An empty
-        list means nothing is remembered: then ask the resident."""
-        return store.search(subject, query, k)
+        list means nothing is remembered: then ask the resident.
+
+        Args:
+            resident_name: the resident's name exactly as it appears in the
+                message, e.g. "A. Muller". Never a topic.
+            what_to_look_for: the topic, e.g. "open problem" or "language".
+        """
+        # Week 7 finding: with (subject, query) the model swapped them,
+        # calling recall(subject="problem report", query="A. Muller"), and
+        # the subject boundary correctly returned nothing.
+        return store.search(resident_name, what_to_look_for, k)
 
     r = await agent.run(FIRST)
     return {"mode": "memory on", "turns": 1, "requests": r.usage.requests,
