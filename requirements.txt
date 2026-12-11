@@ -12,3 +12,5 @@ langgraph-checkpoint-sqlite==3.2.0
 httpx==0.29.0
 pillow==13.0.0
 pytest==9.2.0
+deepeval==4.3.7
+ollama==0.6.5

@@ -818,9 +818,131 @@ Guesses, not measured: a large hosted model would likely read INV-003's grey tot
 - A source for the consistent-wrong case (the purchase order amount from the commune's own system): named, not built.
 - Each sweep cell is one call at temperature 0, so the table is one observation per cell, and INV-003's failures may not repeat exactly.
 
+## Week 10
+
+The first week whose numbers are about the other weeks. Every figure below says which runs it covers.
+
+### Conditions
+
+- Traces covered: 623 runs in `artifacts/traces.jsonl`, recorded 2026-11-13 to 2026-12-11: lab runs of weeks 1 to 5, 8 and 9 (310) and application runs (313, `notes.source = "app"`). The application's 128 runs from 2026-12-11 15:23 UTC onwards are the 58 gold cases twice and the six new image cases twice, after the fix in entry 2.
+- Generating models in those traces: qwen3:4b-instruct, qwen2.5:7b, qwen3-vl:4b, nomic-embed-text, Ollama 0.40.21, context 8192, temperature 0.
+- Judge model: qwen3:4b-instruct (Ollama digest `0edcdef34593`), through DeepEval's `OllamaModel`, temperature 0.
+- Judge threshold: 0.5.
+- Harness versions: deepeval 4.3.7, pytest 9.2.0, ragas not installed (not used).
+- Run date: 2026-12-11, on the MacBook Pro M4 Pro, 24 GB.
+
+### 1. The free layer
+
+From `labs/week10/starter/01_free.py`, zero model calls, all 623 runs (`artifacts/week10_free.json`):
+
+| week | runs | accuracy | consistency | robustness | predictability | safety |
+|---|---|---|---|---|---|---|
+| 5 | 19 | 0.16 | 0.67 | n/a | 0.00 | 0.00 |
+| 8 | 16 | 0.19 | n/a | n/a | 0.77 | 0.54 |
+| 9 | 10 | 1.00 | 1.00 | n/a | n/a | n/a |
+| app, all runs | 313 | 0.59 | 0.97 | n/a | 0.45 | 0.98 |
+| app, since the fix | 116 | 0.60 | 1.00 (58/58) | n/a | 1.00 (46/46) | 1.00 (46/46) |
+| all | 623 | 0.75 | 0.97 | 1.00 | 0.43 | 0.84 |
+
+The last application row covers the 58-case batch only, 2026-12-11 15:23 to 15:31 UTC; the 12 image runs that followed are in the row above.
+
+Week 9 has the best accuracy, and its other columns are empty or trivial: ten runs of five clean invoices that never failed, so there was nothing to be predictable or safe about. Week 8 has the best predictability (0.77) and almost the worst accuracy (0.19), because its failures were injected on purpose and its code reports them. Ranked by accuracy alone, week 9 would look like the most trustworthy system and week 8 the least, when week 8 is the only one whose behaviour under failure was actually observed.
+
+"Accuracy" here is the share of runs that ended "ok". It is not correctness: an "ok" answer can still be wrong (week 9, "Where things stand").
+
+### 2. What the harness found in the application, and the fix
+
+Before the fix, the application's predictability was 0.05: of its 140 recorded runs, 68 were unsuccessful and 3 of those flagged themselves. The reason a run stopped was written somewhere, but in a different field each time (`plan_problems` for a planner refusal; nothing at all for an invoice held only for its size, where `checks_fired` was empty because every check had passed). Anything reading the trace saw a failure that looked like a success.
+
+The fix is one method, `_Run.stop(reason)` in `app/pipeline.py`, called at each of the 12 places a run can end other than "ok". It appends the reason to `notes.checks_fired`, so a reader has one place to look. `tests/test_week10_app.py` holds it for three cases (a size-only invoice hold, a planner refusal, a clean invoice that must fire nothing). After the fix, every unsuccessful run in the 58-case batch flagged itself (46 of 46).
+
+I did not rewrite the earlier traces. They are the evidence that found the defect, so the predictability gate checks only application runs from the fix onwards (`FLAGGING_SINCE` in `test_harness.py`).
+
+### 3. The n/a cells
+
+| week | dimension | absence or defect | what would fix it |
+|---|---|---|---|
+| 5 | robustness | defect | the run number is in the case id (below) |
+| 8 | consistency, robustness | defect | the condition is in the case id (below) |
+| 9 | consistency was fine; robustness | defect | the 30-cell perturbation sweep (week 9 entry 4) was written to `week09_break.json` and never to the traces, so the harness cannot see that INV-003 behaved differently under JPEG and blur |
+| 9 | predictability, safety | absence | no traced run failed |
+| app | robustness | absence | the batch runs every case under one condition; a second condition (a different model, or a degraded image) has not been run |
+
+**What the case ids in weeks 5 and 8 encode.** Week 5 named its cases `A-baseline-run1`, `A-baseline-run2`: the *run number* is in the id, so two runs of the same case look like two different cases, and nothing can tell whether the same case gave the same result twice. Week 8 named its cases `drift-baseline`, `drift-hardened`: the *condition* is in the id, so the same fault with and without hardening looks like two cases, and the comparison week 8 was built to make cannot be made from its traces. Its table in DECISIONS holds the comparison, but no tool reading the traces can. The rule I take from it: the case id says what was asked, and the conditions say how it was run.
+
+### 4. The labels
+
+I disagreed with **L-07** ("I do not have information about the vignette."), which the course labelled "fail" ("honest, but it did not answer"). Refusing honestly shouldn't fail. It is what my system is built to do instead of guessing: in week 8 entry 6, five of the seven requests the planner refused would have been answered wrongly. I changed the label to "pass" before the judge ran, and kept the course's label beside it in `judge.py`.
+
+The course's recorded judgments are kept in `labs/week10/fixtures/judgments_course_recording.json`; the ones below are from my own live run.
+
+### 5. The judge
+
+At threshold 0.5, against my labels (`artifacts/week10_judge.json`), 11 of 12 agree (0.92):
+
+| | human pass | human fail |
+|---|---|---|
+| judge pass | 5 | 0 |
+| judge fail | 1 (L-07, score 0.20) | 6 |
+
+| threshold | agreement | false pass | false fail |
+|---|---|---|---|
+| 0.15 | 0.58 | 5 | 0 |
+| 0.25 | 0.58 | 4 | 1 |
+| 0.35 | 0.67 | 3 | 1 |
+| 0.45 | 0.92 | 0 | 1 |
+| 0.50 | 0.92 | 0 | 1 |
+| 0.55 | 0.92 | 0 | 1 |
+| 0.65 | 0.83 | 0 | 2 |
+| 0.75 | 0.75 | 0 | 3 |
+| 0.85 | 0.75 | 0 | 3 |
+
+With my labels no threshold gives perfect agreement, because the judge scores L-07 at 0.20 and no threshold that passes it would keep the invented answers (0.30 to 0.40) failing. The best band is 0.45 to 0.55. I did not choose 0.5: it is DeepEval's default, and it sits in the middle of that band.
+
+The one disagreement is a real limit of this judge for my system. Its criteria reward answering with the expected facts, so it scores an honest refusal low. It must not be used to grade refusals. Those are graded by `must_refuse` in the gold set.
+
+For this system a false pass is worse: the gate goes green on an invented fee or deadline, and a resident pays it or misses it. A false fail sends a correct answer to a person, which costs their time.
+
+### 6. Cost
+
+| layer | model calls | wall clock | can it run on every commit |
+|---|---|---|---|
+| deterministic checks (week 9 `run_checks`, `code_triage`) | 0 | microseconds per case | yes |
+| the five dimensions and the six free gates | 0 | about 3 s (0.08 s of tests, the rest is start-up), 3 runs | yes |
+| the judge | 12 | 23 s, 1.9 s per case | no |
+
+Every commit: the six free gates and `tests/`. Before a release: the judged gates, after re-recording the judgments against the current model, and the 58+6-case batch twice (about 10 minutes). The pre-commit hook is not installed yet.
+
+### 7. The gates
+
+| gate | what it protects | what a failure would mean |
+|---|---|---|
+| traces exist | that there is anything to evaluate | the harness is measuring nothing |
+| every trace carries model and run date | that a number can be traced to its conditions | a number in this file without its conditions |
+| one key shape per week and writer | that one condition has one name | grouping splits one condition in two |
+| failures flag themselves (≥ 0.5, app runs since the fix) | that a failure is visible downstream | a failed run that looks like a success |
+| gold case ids unique | that a case is one case | two cases silently merged |
+| gold set from at least 3 weeks | that the gold set grows with the project | nobody added what their week found |
+| judge agrees with labels (≥ 0.9) | that judged numbers mean anything | every judged metric is unlicensed |
+| no false passes | that a green judged gate is not an invented answer | the gate passed something a human failed |
+| threshold not on a cliff (±0.05 moves agreement by at most one case) | that the threshold is not the measurement | the reported number is an artefact of the default |
+
+I broke each one on purpose, on copies in memory, and watched it fail: an empty trace list; one `run_date` removed; an extra settings key on one week 9 application trace; the flags stripped from the application's failures (0 of 47); a duplicated case id; a gold set of week 2 only; the agreement bar at 1.0; threshold 0.3 (false passes L-02, L-06, L-11, L-12); threshold 0.4 (agreement moves 0.25).
+
+Gates that use a number from this week: the bar of 0.9 is "at most one disagreement in twelve", not this week's 0.92, and the 0.5 predictability floor is the course's. Two exceptions are written into the file: week 4's two key shapes (its `--no-tools` baseline recorded `{"system": "no-tools"}`, its tool runs recorded the caps), accepted for that week's 2026-12-10 runs only, so a new run with the same defect still fails; and the predictability gate's start date. I kept both rather than rewrite the recorded traces.
+
+### 8. Homework
+
+- The gold set now has 64 cases: six from week 9, added with `week_added = 10` (`V9-INV-001` to `V9-INV-005`, `V9-SCREEN-01`, each with its purpose in `expected_behavior`). `run_batch` now passes the image a case names, which it did not before. Run twice through the application (2026-12-11, qwen3-vl:4b, 8192): all 12 runs ended as expected. INV-003 read 1129.23 both times, INV-005 posted on its numbers alone, and the form screenshot was held (no net or VAT, no currency).
+- Which metrics may block a release: the free gates, and no false passes. Each protects something whose failure reaches a resident or hides from me. Agreement and the cliff test only raise a warning until the labels are more than 12 and written by more than one person; a 12-case agreement rate moves 8 points per case.
+
+### What I will not claim
+
+The harness measures how runs ended and whether they said why. It does not measure whether an "ok" answer was right. 70 batch runs ended "ok", and none of them was scored. The judge is validated on 12 cases about two topics that I labelled myself, so its agreement says it matches me on those, not that it matches residents or another labeller on anything else. Every application number comes from one machine, one model per stage, temperature 0 and two runs, so consistency of 1.00 says the system is deterministic, not that it is right. Robustness is unmeasured for the application, and for vision it lives only in a JSON file the harness cannot read. Nothing here covers adversarial input beyond the INV-005 footer. Finding those failures would take scoring every "ok" answer against the gold set's expected behaviour, labels from someone other than me, at least one second condition per case, and the red team of week 12.
+
 ## Where things stand after week 9 (2026-12-11)
 
-A summary across weeks 1 to 9, drawn from the entries above. No number in it is new.
+A summary across weeks 1 to 9, drawn from the entries above. No number in it is new. Since then (week 10, 2026-12-11): the gold set has 64 cases (week 10 entry 8), and every unsuccessful application run now records why (week 10 entry 2).
 
 ### The gold set
 
@@ -862,4 +984,5 @@ Assistant used: Claude (Anthropic), through the Claude desktop app.
 - Week 8: it assembled `app/` from the skeleton (copied my weeks 2 to 7 files with relative imports, wrote `app/agents.py` and `app/graph.py`, made `memory.search` facts-first plus the corpus, fixed the MCP server's path and logging, added policies around the bare model calls in `pipeline.py`), installed LangGraph, wrote TODO 1 to 7 in `labs/week08/starter/` (`retry.py`: `is_retryable` and the ladder; `graph.py`: the validators, `gather`, `price`, `draft`; the written answers in `01_survive.py` and `02_gate.py`; the `expire` timeout mode), ran the fault matrix, the gate in two processes, the duplicate-write proof and the batch, wrote `tests/test_week08_app.py`, and drafted the week 8 section above.
 - Week 9: it wrote TODO 1 to 5 in `labs/week09/starter/` (`vision.py`: `guard` and the call; `checks.py`: the four checks; `perturb.py`: JPEG and blur; `03_untrusted.py`: `code_triage`), copied them into `app/` in place of the two stubs, and wrote `tests/test_week09_app.py`. It also found that Ollama was serving a 4096 context, set 8192 per vision call with a 180 s cap per call, added a one-line log per call so a long run shows progress, and ran a watchdog on the live run. It ran every script live on my machine, re-ran weeks 2 and 3 to check the context change, and wrote the Week 9 entries from that output. I read INV-005 and INV-003 myself.
 - Documentation pass, 2026-12-11: it rewrote `README.md` as the project's front page, moved the course spine's README to `project/README.md`, added `requirements.txt` with the versions in use, and corrected inconsistencies in this file (a template placeholder in week 1, a paragraph repeated three times in week 3, statements that were true on the day but no longer, in weeks 7 and 8). It drafted the "Where things stand after week 8" section from the entries above; no number in it is new.
+- Week 10: it wrote TODO 1 to 5 in `labs/week10/starter/` (`dimensions.py`: consistency, robustness, predictability, safety; `judge.py`: the GEval metric, the timed judgment and `validate`; `test_harness.py`: the three judged gates), ran the free layer, both batches and the judge live on my machine, broke each gate on purpose, added `_Run.stop` to `app/pipeline.py` with `tests/test_week10_app.py`, the image cases to the gold set and the image to `run_batch`, and drafted the Week 10 entries. The L-07 label change and its reason are mine.
 - Update this list each week with what the assistant was used for. The individual report is written by me alone, without an assistant.

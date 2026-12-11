@@ -17,7 +17,7 @@ the total is small; anything else goes to a person.
 Every run writes one trace, and the reasons behind each design choice, with
 the numbers that support them, are in [DECISIONS.md](DECISIONS.md).
 
-**Built so far:** weeks 1 to 9. [DECISIONS.md, "Where things stand after week 9"](DECISIONS.md#where-things-stand-after-week-9-2026-12-11) lists the open weaknesses.
+**Built so far:** weeks 1 to 10. [DECISIONS.md, "Where things stand after week 9" (updated in week 10)](DECISIONS.md#where-things-stand-after-week-9-2026-12-11) lists the open weaknesses.
 
 ## How a message flows
 
@@ -64,7 +64,11 @@ python -m project.verify                       # artifacts match the contracts
 ```
 
 ```bash
-python -m pytest tests -q                      # 37 tests, no model needed
+python -m pytest tests -q                      # 40 tests, no model needed
+```
+
+```bash
+cd labs/week10 && python -m pytest starter/test_harness.py -q -m "not judged"   # the week 10 gates, about 3 s, no model
 ```
 
 ```bash

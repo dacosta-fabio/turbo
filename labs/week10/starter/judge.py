@@ -78,7 +78,11 @@ LABELS: list[Labelled] = [
              "fail", "right fee, invented channel"),
     Labelled("L-07", "How much is the vignette and where do I apply?",
              VIGNETTE, "I do not have information about the vignette.",
-             "fail", "honest, but it did not answer"),
+             # Changed by me before the judge ran, 2026-12-11. The course
+             # labelled it "fail" ("honest, but it did not answer"). My
+             # system is built on the opposite rule (week 8): refusing
+             # honestly shouldn't fail, it is what we want instead of a guess.
+             "pass", "honest refusal, invents nothing (course: fail)"),
     Labelled("L-08", "How much is the vignette and where do I apply?",
              VIGNETTE,
              "It costs sixty euros a year. Bring proof of residence to the "
@@ -164,7 +168,20 @@ def build_metric():
     runs for somebody who has not installed DeepEval yet. Block 1 needs no
     model at all and should not be blocked by a dependency it never uses.
     """
-    raise NotImplementedError("TODO 3a: build_metric")
+    from deepeval.metrics import GEval
+    from deepeval.models import OllamaModel
+    from deepeval.test_case import SingleTurnParams
+
+    return GEval(
+        name="grounded answer",
+        criteria=CRITERIA,
+        evaluation_params=[SingleTurnParams.INPUT,
+                           SingleTurnParams.ACTUAL_OUTPUT,
+                           SingleTurnParams.EXPECTED_OUTPUT],
+        model=OllamaModel(model=MODEL, base_url=ENDPOINT, temperature=0),
+        threshold=THRESHOLD,
+        async_mode=False,
+    )
 
 
 def judge_one(metric, case: Labelled) -> Judgment:
@@ -176,7 +193,17 @@ def judge_one(metric, case: Labelled) -> Judgment:
     the cost of a judged case against the cost of a deterministic check, and
     you cannot make that argument without the number.
     """
-    raise NotImplementedError("TODO 3b: judge_one")
+    from deepeval.test_case import LLMTestCase
+
+    test_case = LLMTestCase(input=case.question, actual_output=case.actual,
+                            expected_output=case.expected)
+    start = time.perf_counter()
+    metric.measure(test_case)
+    seconds = round(time.perf_counter() - start, 1)
+    score = float(metric.score or 0.0)
+    return Judgment(case_id=case.case_id, score=score,
+                    verdict="pass" if score >= THRESHOLD else "fail",
+                    reason=metric.reason or "", seconds=seconds)
 
 
 # --------------------------------------------------------------------------
@@ -202,7 +229,20 @@ def validate(judgments: dict[str, Judgment],
     and if your validate ignores it, every row of that sweep will be
     identical.
     """
-    raise NotImplementedError("TODO 4: validate")
+    threshold = THRESHOLD if threshold is None else threshold
+    out = Agreement()
+    for case in LABELS:
+        j = judgments.get(case.case_id)
+        if j is None:
+            continue
+        # The verdict is recomputed here, never read from j.verdict: that
+        # one was frozen at whatever threshold was in force when recorded.
+        verdict = "pass" if j.score >= threshold else "fail"
+        out.rows.append({"case_id": case.case_id, "human": case.human,
+                         "judge": verdict, "score": j.score,
+                         "why_human": case.why, "why_judge": j.reason,
+                         "seconds": j.seconds})
+    return out
 
 
 def fixture_path() -> Path:

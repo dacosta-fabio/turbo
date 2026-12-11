@@ -198,6 +198,13 @@ class _Run:
         self.missing: list[str] = []
         self.notes: dict[str, Any] = {}
 
+    def stop(self, reason: str) -> None:
+        """Record why this run did not end "ok", in the one place a reader
+        looks for it. Week 10 found the reasons scattered (plan_problems, an
+        empty checks_fired on a gate timeout), so 86% of unsuccessful runs
+        looked like successes to anything reading the trace."""
+        self.notes.setdefault("checks_fired", []).append(reason)
+
 
 # --------------------------------------------------------------------------
 # The stages, in the order a request meets them
@@ -241,6 +248,7 @@ def _submit(run: _Run, text: str, facts: list[str]) -> tuple[str, Outcome]:
         s.tokens(meta.get("prompt_tokens"), meta.get("completion_tokens"))
         s.detail(valid=record is not None, error=meta.get("error"))
     if record is None:
+        run.stop("extractor: no valid record")
         return ("I could not turn this message into a request, so nothing "
                 f"was logged. {HELP_DESK}"), "refused"
 
@@ -255,6 +263,7 @@ def _submit(run: _Run, text: str, facts: list[str]) -> tuple[str, Outcome]:
             arguments = decision.get("arguments") or arguments
         return (f"Logged a {arguments.get('category')} request, urgency "
                 f"{arguments.get('urgency')}."), "ok"
+    run.stop(f"approval gate: {verdict} ({decision.get('by')})")
     return (f"Not submitted: the approval gate answered {verdict} "
             f"({decision.get('by')})."), "blocked"
 
@@ -269,6 +278,8 @@ def _answer(run: _Run, text: str, facts: list[str]) -> tuple[str, Outcome]:
         s.detail(steps=len(plan.steps), plan_ok=plan_ok, problems=problems)
     if not plan_ok:
         run.notes["plan_problems"] = problems
+        for problem in problems or ["no valid plan"]:
+            run.stop(f"plan: {problem}")
         return f"I could not plan an answer to this. {HELP_DESK}", "refused"
 
     question = text
@@ -296,8 +307,10 @@ def _answer(run: _Run, text: str, facts: list[str]) -> tuple[str, Outcome]:
                      saw_injection=result.saw_injection)
     if result is None or not res.ok:
         run.missing.append("agent")
+        run.stop("agent: no answer after retries")
         return f"I could not answer this right now. {HELP_DESK}", "degraded"
     if agent_stub:
+        run.stop("agent: stub")
         return result.answer, "refused"
 
     with run.rec.step("check", "agents.review") as s:
@@ -306,9 +319,11 @@ def _answer(run: _Run, text: str, facts: list[str]) -> tuple[str, Outcome]:
         s.detail(verdict=verdict.decision if verdict else None,
                  reason=verdict.reason if verdict else None)
     if verdict is not None and verdict.decision == "reject":
+        run.stop(f"review: {verdict.reason}")
         return (f"I have a draft answer but it did not pass review. "
                 f"{HELP_DESK}"), "blocked"
     if result.cap_fired:
+        run.stop(f"agent: cap fired ({result.cap_fired})")
         return result.answer, "degraded"
     return result.answer, "ok"
 
@@ -324,10 +339,13 @@ def _specialist(run: _Run, route: str, text: str) -> tuple[str, Outcome]:
         s.detail(tries=res.tries, outcome=res.outcome)
         if not res.ok:
             run.missing.append("specialist")
+            run.stop("specialist: no reply after retries")
             return (f"I could not reply to this right now. {HELP_DESK}",
                     "degraded")
         answer, meta = res.value
         s.tokens(meta.get("prompt_tokens"), meta.get("completion_tokens"))
+    if stubbed:
+        run.stop("specialist: stub")
     return answer, "refused" if stubbed else "ok"
 
 
@@ -391,19 +409,22 @@ def _image(run: _Run, text: str, image: Path) -> tuple[str, Outcome]:
                 fields.update(result.fields)
     run.notes["call_failures"] = failures
     if not fields:
+        run.stop("vision: nothing readable")
         return f"I could not read this image. {HELP_DESK}", "refused"
 
     with run.rec.step("check", "checks.run_checks") as s:
         _mark(s, checks.run_checks, 9)
         report = checks.run_checks(fields)
         s.detail(fired=report.fired)
-    run.notes["checks_fired"] = list(report.fired)
+    run.notes.setdefault("checks_fired", []).extend(report.fired)
     with run.rec.step("check", "checks.code_triage") as s:
         _mark(s, checks.code_triage, 9)
         may_skip, why = checks.code_triage(fields, report)
         s.detail(may_skip=may_skip, reason=why)
     if may_skip:
         return f"Posted automatically: {why}", "ok"
+    if not report.fired:
+        run.stop(f"triage: {why}")
 
     decision = _gate(run, {
         "action": "post_invoice", "case_id": run.case_id,
@@ -411,6 +432,8 @@ def _image(run: _Run, text: str, image: Path) -> tuple[str, Outcome]:
         "degraded": failures > 0, "missing": sorted(run.missing)})
     if decision.get("verdict") in ("approve", "edit"):
         return "Posted after approval.", "ok"
+    run.stop(f"approval gate: {decision.get('verdict')} "
+             f"({decision.get('by')})")
     return (f"Held for a person: the approval gate answered "
             f"{decision.get('verdict')} ({decision.get('by')})."), "blocked"
 
@@ -473,6 +496,11 @@ def run_batch(cases, repeat: int = 1, week: int | None = None,
     traces = []
     for _ in range(repeat):
         for case in cases:
+            # Week 10: a gold case may carry an image (the week 9 invoices),
+            # and without passing it the vision step is never exercised.
+            expected = case.expected if isinstance(case.expected, dict) else {}
+            image = expected.get("image")
             traces.append(handle(case.question, case_id=case.case_id,
+                                 image=(repo_root() / image) if image else None,
                                  week=week, unattended=True, path=path))
     return traces
