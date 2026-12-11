@@ -1,91 +1,98 @@
-# The project spine
+# Remerbaach help desk agent
 
-Course-provided code that every practical session reads or writes. You copy
-it into your repository once, in week 1, and it stays there for fourteen
-weeks.
+BPINFOR-132, *Designing, Verifying, and Shipping AI Agents*, University of
+Luxembourg, winter 2026. A solo project by Fabio Da Costa Neves.
 
-This exists because of one promise the course makes: the practical sessions
-are not fourteen exercises, they are one system built in fourteen
-increments, and that system is the project that carries 40 per cent of your
-grade. A promise like that is easy to make in a brief and hard to keep in
-code. The spine is how it gets kept.
+This is a help desk for a commune (Remerbaach). A resident writes in English,
+French or German. The system decides what kind of message it is and does one
+of three things:
+- it logs a request, but only after a person approves it;
+- it answers a question from the commune handbook, using tools;
+- it replies as a specialist for a status chase, a complaint or anything else.
 
-## What is in it
+Every run writes one trace, and the reasons behind each design choice, with
+the numbers that support them, are in [DECISIONS.md](DECISIONS.md).
 
-| File | What it is for | First used |
-| --- | --- | --- |
-| `project/contracts.py` | The artifacts that cross week boundaries, as schemas | Week 1 |
-| `project/trace.py` | Recording one run, and reading runs back | Week 1 |
-| `project/models.py` | The local models, addressed by role rather than by name | Week 1 |
-| `project/fixtures.py` | Replay fixtures, and the fallback when a handover is missing | Week 2 |
-| `project/prices.py` | Hosted cost estimates, labeled as estimates | Week 1 |
-| `project/verify.py` | `python -m project.verify`, run it before you commit | Week 1 |
+**Built so far:** weeks 1 to 8. Vision and checks (week 9) are still stubs. [DECISIONS.md, "Where things stand after week 8"](DECISIONS.md#where-things-stand-after-week-8-2026-12-11) lists the open weaknesses.
 
-It is about 1300 lines, roughly half of which is comment explaining why a
-choice was made rather than what the line does. You are expected to read it.
-Several sessions ask you to explain a decision taken in it, and week 12 asks
-you to attack it.
+## How a message flows
 
-## Installing it
-
-In week 1, from the root of your project repository:
-
-```bash
-unzip project_spine.zip                 # from Moodle
-cp -r project_spine/project ./project
-cp project_spine/pyproject.toml .
-pip install -e .                        # so any script can `import project`
-python -m project.verify
+```
+message ──> memory.search            resident's own facts first, then handbook passages
+        ──> router (qwen3:4b)        request | info | status | complaint | other
+              request  ──> extractor (qwen3:4b, few-shot) ──> approval gate ──> submit
+              info     ──> planner (qwen2.5:7b) ──> validate_plan ──> agent loop + tools
+              status, complaint, other ──> that route's specialist prompt (qwen3:4b)
+        ──> one Trace line in artifacts/traces.jsonl
 ```
 
-The editable install is what lets `python labs/week01/starter/00_preflight.py`
-find the spine: Python puts the script's own folder on the path, not the
-folder you run from, so without it every script would have to guess where
-`project/` is.
+Every model and tool call is wrapped in a retry policy with a degrade path
+(`app/retry.py`). The only irreversible step, filing a case, waits at a
+LangGraph `interrupt()`. If nobody answers, the default is a timeout, and a
+timeout submits nothing.
 
-`verify` reporting that nothing is written yet is the correct result on day
-one.
+| stage | week | code | the decision in one line (details in DECISIONS.md) |
+| --- | --- | --- | --- |
+| extract | 2 | `app/extractor.py` | few-shot over zero-shot: `due_date` went from 6/10 to 9/10, at the cost of one `category` |
+| route | 3 | `app/router.py`, `app/routes.py` | kept for dispatch; 22/24 on qwen3:4b, where the larger qwen2.5:7b scored 18/24 |
+| agent | 4 | `app/agent.py`, `app/tools.py` | capped loop (6 steps, 6000 tokens, 2 steps with no progress); 5/10 tasks with tools, 2/10 without |
+| plan | 5 | `app/agents.py` | planner kept as a filter, reviewer dropped (it caught nothing for about 709 extra tokens a run) |
+| memory, MCP | 6, 7 | `app/memory.py`, `app/mcp_server.py`, `app/retrieval.py` | random handles, keep-both conflicts, 90-day retention; dense retrieval (rank 1 on 10 of 11 questions) |
+| retry, gate | 8 | `app/retry.py`, `app/graph.py`, `app/pipeline.py` | contract drift is never retried; the gate defaults to timeout; nothing is written above the interrupt |
+| vision, checks | 9 | `app/vision.py`, `app/checks.py` | **stubs**: they refuse, and the trace records them as stubbed |
 
-## The one artifact that matters most
+## Running it
 
-`artifacts/traces.jsonl`. One line per run of your system, from week 4
-onward, in the shape of `contracts.Trace`.
-
-Week 10 builds the evaluation harness on it. Week 11 gates on it. Week 12
-attacks the system that writes it. Week 13 cites it as evidence in a risk
-assessment. If you keep exactly one thing tidy this semester, keep this.
-
-The schema forces a habit the whole course is about. You cannot write a run
-without `Conditions`, which means you cannot record a number without also
-recording the model, the temperature, and the date that produced it. A
-number without its conditions is not evidence, and here that is enforced by
-the type rather than by a reminder on a slide.
-
-## Two things the spine deliberately does not do
-
-**It does not hide the model call.** Weeks 1 to 4 call the endpoint by hand
-with the `openai` SDK, so you see the message list, the tool schema, and the
-stop reason. From week 5 Pydantic AI makes the same calls. Nothing changes
-underneath, which is the point of adopting a framework only after you have
-written the loop yourself.
-
-**It does not fill in your reasoning.** `load_or_reference` will hand you the
-reference gold set when yours is missing, and it will print a line telling
-you to record that you used it. That is a safety net for a missed session,
-not a shortcut. A result computed on the reference pipeline is a result
-about the reference pipeline.
-
-## Running its tests
+It needs Python 3.14 (chromadb has no 3.15 build) and [Ollama](https://ollama.com)
+serving `qwen3:4b-instruct`, `qwen2.5:7b` and `nomic-embed-text` at
+`http://127.0.0.1:11434`.
 
 ```bash
-cd project_spine && python -m pytest tests -q
+python3.14 -m venv .venv && source .venv/bin/activate
+pip install --pre -r requirements.txt && pip install -e .
 ```
 
-Seventeen tests, no network, no model, well under a second. They check that a
-trace survives a round trip, that a replay fixture answers the call your
-code actually makes and misses loudly when it does not, that the handover
-fallback works and announces itself, and that the verifier catches a broken
-artifact and names the field.
+```bash
+python -m project.verify                       # artifacts match the contracts
+```
 
-If you change `contracts.py`, run these first. They are the reason a
-handover breaks in front of you rather than in week 10.
+```bash
+python -m pytest tests -q                      # 23 tests, no model needed
+```
+
+```bash
+python -m app.run --stages                     # which stages are built and which are stubs
+```
+
+```bash
+python -m app.run --route info "Which form do I use to change my bank details?"
+```
+
+```bash
+python -m app.run --batch                      # all 58 gold cases, unattended (about 5 min)
+```
+
+For the approval gate across two processes:
+- run `python labs/week08/starter/02_gate.py start`;
+- then, from a second terminal, run `python labs/week08/starter/02_gate.py resume approve` (or `reject`, or `edit fee_eur=55`).
+
+## Where the evidence is
+
+| what | where |
+| --- | --- |
+| every decision, with model, date and conditions | [DECISIONS.md](DECISIONS.md), one section per week |
+| one line per run of the application and the labs | `artifacts/traces.jsonl` (schema: `project/contracts.py`) |
+| the gold set, 58 cases added in weeks 2, 3, 4, 5 and 7 | `artifacts/goldset.json` |
+| the measured results behind each week's tables | `artifacts/weekNN_*.json` |
+| the lab work each stage came from | `labs/weekNN/starter/` |
+| the course-provided spine (contracts, trace, verifier) | `project/`, see [project/README.md](project/README.md) |
+
+All models run locally, so nothing was billed. Every euro figure in this
+repository is an estimate from the price list in `project/prices.py`, and
+DECISIONS.md labels it as one.
+
+## AI use
+
+The assistant was Claude (Anthropic), used through the Claude desktop app, and
+what it did each week is declared at the end of DECISIONS.md. Every number in
+DECISIONS.md comes from a run on my own machine.

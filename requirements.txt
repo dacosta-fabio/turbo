@@ -1,0 +1,13 @@
+# The versions every number in DECISIONS.md was produced with (2026-12-11),
+# on Python 3.14.10. Install with: pip install -r requirements.txt && pip install -e .
+# mcp is a pre-release, so pip needs --pre if you install it on its own.
+# httpx stays below 1.0: the 1.0 pre-release breaks pydantic-ai.
+openai==3.63.0
+pydantic==2.14.4
+pydantic-ai-slim==2.80.0
+mcp==2.0.0rc1
+chromadb==1.5.9
+langgraph==1.3.2
+langgraph-checkpoint-sqlite==3.2.0
+httpx==0.29.0
+pytest==9.2.0

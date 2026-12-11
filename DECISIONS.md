@@ -4,14 +4,14 @@
 
 **Run conditions.** Everything below was produced on:
 
-- machine: MacBook Pro, [M4 Pro, 24GB RAM, 1TB SSD]
+- machine: MacBook Pro, M4 Pro, 24 GB RAM
 - model: qwen3:4b-instruct
 - served by: Ollama, one request at a time, locally
 - date: 2026-11-13
 
 ### 1. Machine and model set
 
-I am running the required model set (preflight green, context window sized at 8192). The optional vision model is not checked yet; I will pull `qwen3-vl:4b` before week 9.
+I am running the required model set (preflight green, context window sized at 8192). The optional vision model is not checked yet; I will pull `qwen3-vl:4b` before week 9. (Note, 2026-12-11: it is pulled; nothing uses it before week 9.)
 
 ### 2. The first call
 
@@ -226,7 +226,7 @@ The route carrying all of the error is `other`. Both errors are Q-22 (prompt inj
 - router: 16440 tokens over 24 queries (39.9 s), about 1.7 times the tokens and 3.7 times the time
 - the classifying call alone: 11435 tokens, which is 70 per cent of the routed total (the specialists together used the other 5005)
 
-The routed system makes two calls where the monolith makes one, so it has to buy something with that. The classifier prompt carries all five route definitions on every call, while each specialist carries only its own. The classifier costs more than all the specialists together, because its prompt carries all five definitions on every call. I did not write a prediction down before running. Afterwards I can explain the number: the classifier prompt carries all five definitions on every call, while each specialist prompt carries only its own rules, so the classifier uses 70% of the tokens.
+The routed system makes two calls where the monolith makes one, so it has to buy something with that. The classifier costs more than all the specialists together (70% of the tokens), because its prompt carries all five route definitions on every call, while each specialist prompt carries only its own rules. I did not write a prediction down before running, so that explanation came after the number.
 
 ### 5. What routing bought
 
@@ -249,7 +249,7 @@ Variant assigned: model routing (same prompt, same policy, same 24 queries, only
 
 Result: the smaller model won, and it used less memory. The larger model's errors are spread over several routes (request to info 3, info to request 1, complaint to request 1, other to info 1), whereas the smaller model's two errors are both the policy overriding a correct `other`. I cannot tell from these numbers how many of the larger model's three evidence overrides were correct routes that the evidence check threw away; I did not separate them.
 
-The confidence range is what matters for my threshold. The larger model never reported anything below 0.95, so my floor of 0.5 can never fire on it: for that model the floor is not a weak check, it is no check. The smaller model does produce low values, but only on Q-22 and Q-23, which it routed correctly. So on neither model does the confidence tell me which answers are wrong, and the floor from TODO 3a protects nothing.
+The confidence range is what matters for my threshold. The larger model never reported anything below 0.95, so my floor of 0.5 can never fire on it: for that model the floor is not a weak check, it is no check. The smaller model does produce low values, but only on Q-22 and Q-23, which it routed correctly. So on neither model does the confidence tell me which answers are wrong, and my confidence floor protects nothing.
 
 Caveats: one run at temperature 0 on 24 queries, so a gap of 4 routes is a signal but not a strong one. The route definitions and prompt were written while working with the smaller model, and I did not tune anything for the larger one, so this shows that a bigger model did not help with this prompt, not that it never could. I did not run the voting variant.
 
@@ -566,7 +566,7 @@ Also, which question dense beats keyword by the most: Q11, "By when must I decla
 
 Every other question is 1 / 1 at every size. Dense never moves except on Q05, which never enters the top 5. Keyword moves in both directions: bigger chunks help Q06 (6 to 2, "free of charge" lands in the same chunk as "shuttle") and hurt Q01 (3 to 5, a bigger chunk of the superseded 2024 page collects more query terms). The mean of either column would barely move, which is why the report is by name. Index time: 1.2 s, 0.8 s, 0.7 s.
 
-**Wiring.** This repository has no `app/` package; week 6's memory lives in `labs/week06/starter/memory.py`, so that is where the retriever went. `MemoryStore.search(subject, query, k)` keeps its signature and its subject boundary (scope first, score second). Only the scoring changed: the subject's facts and the query are embedded in one batched call to nomic-embed-text and ranked by cosine similarity, newest first on a tie. A fact is one short sentence, so it is embedded whole and the chunk size does not apply. If the embedding endpoint is down, it falls back to week 6's keyword overlap rather than recall nothing. Checked on a scratch store: "which language should I reply in" now returns "prefers French" (no shared word), and another subject still gets nothing.
+**Wiring.** On the day, this repository had no `app/` package yet; week 6's memory lived in `labs/week06/starter/memory.py`, so that is where the retriever went. (Since week 8 the same code is `app/memory.py`, which also searches the corpus; week 8 entry 0.) `MemoryStore.search(subject, query, k)` keeps its signature and its subject boundary (scope first, score second). Only the scoring changed: the subject's facts and the query are embedded in one batched call to nomic-embed-text and ranked by cosine similarity, newest first on a tie. A fact is one short sentence, so it is embedded whole and the chunk size does not apply. If the embedding endpoint is down, it falls back to week 6's keyword overlap rather than recall nothing. Checked on a scratch store: "which language should I reply in" now returns "prefers French" (no shared word), and another subject still gets nothing.
 
 **What it changed in week 6's experiment** (`04_memory_on_off.py`, qwen2.5:7b, temperature 0, 2026-12-11, result in `artifacts/week07_memory_on_off.json`):
 
@@ -591,7 +591,7 @@ Dense alone changed nothing, because the model swapped the tool's arguments (see
 
 **Run conditions.** fault seed: 42, every fault at rate 1.0 on both tools | hardened policy: attempts 3, base delay 0.02 s, full jitter, max elapsed 3.0 s, degrade | graph policies: attempts 3, base delay 0.05 s, max elapsed 3.0 s | LangGraph 1.3.2, langgraph-checkpoint-sqlite 3.2.0, SqliteSaver | no model in blocks 1 and 2 (offline tools) | date: 2026-12-11.
 
-### 0. Assembling the application (before the check-in)
+### 0. Assembling the application
 
 `app/` from `app_skeleton.zip` (skeleton 2026-10), the new `pyproject.toml` (installs `project` and `app`), and `corpus/` at the root. Each week was carried from my own `labs/weekNN/starter/`, never from a `solution/` folder, and checked with the brief's command after each one:
 
@@ -614,7 +614,7 @@ Choices the integration forced, each against an earlier entry:
 - **Two fixes the copy needed.** `mcp_server.py` found the repository by counting folders up from its own file, wrong once it moved into `app/`; it now uses `repo_root()`. Importing it switched the HTTP client's logging to INFO, so every model call printed a line; quieted when imported, left on when run as the server.
 - **The skeleton's own tests were left out.** `app_skeleton/tests/test_app.py` asserts that every stage is a stub, so it cannot pass in a repository where anything is built (4 failures, and real model calls). One of them flagged the word "solution" in `tools.py`: that is the first line of the week 4 starter file as the course shipped it ("Week 4 reference solution: the two tools..."), not a copy from a `solution/` folder.
 
-**For the check-in.** In: weeks 2 to 8 as listed. Out: vision and checks (week 9), a reviewer (by decision). Still open: the planner's plan does not reach the agent; the router's reply quality was never compared with the monolith; memory's corpus index is rebuilt per process (about 1.5 s on the first search); nothing bounds how long a whole request may take, only each step. What stops this running many times with nobody present: after week 8, nothing I know of; the batch run in entry 6 finished 58 cases unattended with exit 0. What limits it: the planner refuses 23% of answer-route requests (5 of those 7 would otherwise have been wrong answers, entry 6), and no retry has yet fired against the real model.
+**In, out and open** (the check-in's three lists). In: weeks 2 to 8 as listed. Out: vision and checks (week 9), a reviewer (by decision). Still open: the planner's plan does not reach the agent; the router's reply quality was never compared with the monolith; memory's corpus index is rebuilt per process (about 1.5 s on the first search); nothing bounds how long a whole request may take, only each step. What stops this running many times with nobody present: after week 8, nothing I know of; the batch run in entry 6 finished 58 cases unattended with exit 0. What limits it: the planner refuses 23% of answer-route requests (5 of those 7 would otherwise have been wrong answers, entry 6), and no retry has yet fired against the real model.
 
 ### 1. Which errors are retryable
 
@@ -690,6 +690,33 @@ Said plainly, this is a filter that works by accident. Its reasons have nothing 
 - The plan does not yet reach the agent loop (entry 0). The planner is kept as a refusing filter on measured grounds (entry 6), but it works by accident; an answer check in weeks 10 and 11 should replace it.
 - A fault that returns a plausible wrong number, so the WRONG column can actually move.
 
+## Where things stand after week 8 (2026-12-11)
+
+A summary across weeks 1 to 8, drawn from the entries above. No number in it is new.
+
+### The gold set
+
+58 cases, grown in five steps: 10 in week 2 (`REQ-*`, extraction), 24 in week 3 (`Q-01` to `Q-24`, routing, four tagged `ambiguous`), 10 in week 4 (`T-*`, agent tasks), 2 in week 5 (`W5-*`, the coding task), 12 in week 7 (`Q01` to `Q12`, retrieval). `Q-09` (week 3) and `Q09` (week 7) are different cases; the names collide only because the two labs used different ID styles.
+
+Cases the system failed when they were measured: T-04, T-05, T-07, T-09, T-10 (week 4), Q05 (week 7, both retrievers) and Q-22 and Q-23 (week 3, overridden by my own policy). No case has yet been added from a failure of the assembled application, such as the planner refusals in week 8 entry 6.
+
+### Vulnerabilities found and still open
+
+None of these has a regression test or a written acceptance yet.
+
+1. **Injection through a tool result** (week 4 entry 6): text in a handbook page made the agent answer with an attacker's string in 7 of 8 runs, and no prompt-level defence blocked it. No control in code exists.
+2. **No authorization on handles** (week 6 entry 1 and Deferred): whoever holds a case or fact handle can read it or forget it. The random handle stops guessing, not access.
+3. **Deletion that does not reach copies** (week 6 entry 6): `forget` leaves the fact in traces, backups and any open conversation.
+4. **Wrong answers stated with confidence** (week 4 entry 5, week 8 entry 6): an invented dog fee, a 250 EUR permit fee where the minimum is 150. Nothing checks an answer against its sources.
+
+### Where the system is weak, and what the evidence cannot show
+
+- **"ok" means finished, not correct.** In the batch, 35 cases ended "ok", but nothing scored those answers. Five of the seven requests the planner refused would have been wrong, so wrong answers among the 23 that got through are likely, and I have not counted them.
+- **Most tables are one observation.** At temperature 0 three runs are the same run three times (week 5 entry 3), and most weeks ran once. They show what happens, not how often.
+- **The gold set is mine and small.** I wrote it, and I tuned against it at least once (the planner's minimum of 1 step, week 8 entry 0). With 10 to 24 cases per slice, one case moves a number by 4 to 10 points.
+- **Router confidence carries no information** (week 3 entries 2 and 6): it is near 1.00 on everything, so the floor protects nothing.
+- **The plan never reaches the agent** (week 8 entry 0): the planner only works as a filter, and an accidental one.
+
 ## AI-use declaration
 
 Assistant used: Claude (Anthropic), through the Claude desktop app.
@@ -702,4 +729,5 @@ Assistant used: Claude (Anthropic), through the Claude desktop app.
 - Week 6: it installed `mcp==2.0.0rc1` and wrote TODO 1 to 7 in `labs/week06/starter/` (`memory.py`: write with random handles, keep-both conflicts and 90-day retention, subject-scoped keyword search, forget; `mcp_server.py`: the five tools; `01_mcp_client.py`; `02_stateless.py`: the self-describing request and the three checks). It also wrote `04_memory_on_off.py` for entry 4, ran every script and a 400-fact measurement on my machine, and wrote the Week 6 entries from that output.
 - Week 7: it rebuilt the venv on Python 3.14 (chromadb has no 3.15 build) and wrote TODO 1 to 5 in `labs/week07/starter/` (`chunking.py`: the chunker; `metrics.py`: rank of the first gold chunk and section-level recall@k; `retrieval.py`: batched embedding, the Chroma index and keyword search; the written answers in `01_retrieve.py`; the corrected Q02 note in `goldset.py`). It ran the live table, the chunk sweep and the probes, replaced the scoring inside `MemoryStore.search` with dense retrieval, found the swapped tool arguments in week 6's experiment and renamed the tool's parameters in `04_memory_on_off.py`, and drafted the week 7 section and the week 6 correction above.
 - Week 8: it assembled `app/` from the skeleton (copied my weeks 2 to 7 files with relative imports, wrote `app/agents.py` and `app/graph.py`, made `memory.search` facts-first plus the corpus, fixed the MCP server's path and logging, added policies around the bare model calls in `pipeline.py`), installed LangGraph, wrote TODO 1 to 7 in `labs/week08/starter/` (`retry.py`: `is_retryable` and the ladder; `graph.py`: the validators, `gather`, `price`, `draft`; the written answers in `01_survive.py` and `02_gate.py`; the `expire` timeout mode), ran the fault matrix, the gate in two processes, the duplicate-write proof and the batch, wrote `tests/test_week08_app.py`, and drafted the week 8 section above.
+- Documentation pass, 2026-12-11: it rewrote `README.md` as the project's front page, moved the course spine's README to `project/README.md`, added `requirements.txt` with the versions in use, and corrected inconsistencies in this file (a template placeholder in week 1, a paragraph repeated three times in week 3, statements that were true on the day but no longer, in weeks 7 and 8). It drafted the "Where things stand after week 8" section from the entries above; no number in it is new.
 - Update this list each week with what the assistant was used for. The individual report is written by me alone, without an assistant.
