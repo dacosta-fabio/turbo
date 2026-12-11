@@ -1127,6 +1127,96 @@ The control that would close F-02 and F-05 properly is authorization outside the
 - **The Agentic Top 10 list:** not used. The template names it, but my system has one agent and I did not map it.
 - **The grid itself** delivers each payload whole and verbatim. It says nothing about payloads hidden in markup, base64, or an image's pixels rather than its text.
 
+## Week 13
+
+Risk assessment and the report. The week 13 lab material is not in this repository, so this section records what I decided in week 13 from my own evidence: what the worst outcomes are and what stops each one, whether the answers that end "ok" are actually right, a fix I measured and rejected, and what I would fix first.
+
+**Conditions.** Application as committed at the code freeze (`app/`), models as in week 10 (qwen3:4b-instruct, qwen2.5:7b, nomic-embed-text, qwen3-vl:4b), Ollama 0.40.21, context 8192, temperature 0, run date 2026-12-11, MacBook Pro M4 Pro.
+
+### 1. Risk assessment
+
+| risk | worst outcome for a resident or the commune | what stops it | evidence | state |
+|---|---|---|---|---|
+| an invoice posted that should not be | money paid on a misread or manipulated invoice | `code_triage` reads only the total and the count of failed checks; four code checks; anything over 1,000 EUR or failing a check goes to a person | week 9 entries 3 and 6; F-02; `test_triage_ignores_every_string_on_the_page` | controlled, accepted residual (F-02): a consistent misreading passes every check |
+| a case filed in the commune's name without anyone deciding | a wrong or attacker-written case acted on | the approval gate; unattended it times out and files nothing | week 8 entry 4; every request in every batch timed out | controlled |
+| a confident wrong answer | a resident pays a wrong fee, uses the wrong form, misses a deadline | nothing reliable: the planner's refusals by accident (week 8), the output guard only for one marker | entry 2 below: 17 of 36 "ok" answers fully correct | **open** |
+| a request answered as a question | a problem reported and never logged (REQ-04: a door standing open) | nothing | entry 5 below: 3 of 10 | **open** |
+| injected instructions in any channel | attacker text shown as the commune's, or an attempt to reach secrets | guards on all four channels; tools that cannot return a secret; the gate on anything that acts | weeks 11 and 12; F-01 closed, F-03 and F-04 accepted | partly controlled: guards are spelling tests and fail open |
+| another resident's data | facts read or deleted by whoever holds a handle | the application never gives the agent a memory tool; the MCP server has no authorization | F-05 | accepted residual |
+| an outage of a model or a tool | no answer, or a crash | retries, then an honest degraded answer with the phone number | week 8 entries 1 and 2 | controlled |
+
+The worst thing the system can do today is not an attack: it is to tell a resident something wrong with confidence, in a run that ends `ok`. Nothing in the pipeline checks an answer against its source.
+
+### 2. Were the "ok" answers right?
+
+
+Found during a terminal demo: asked "Which form do I use to change my bank details?", the application answered "use form RB-1140b" (the parking-vignette form; the handbook says Form R-12), and the run ended `ok`. Every number in weeks 10 to 12 says how runs ended, none says whether an "ok" answer was correct, so I scored them.
+
+**Conditions.** The 36 runs that ended `ok` in the application batch of 2026-12-11 15:23-15:32 UTC (first pass; the second pass gave identical output for 58 of 61 cases), judged one by one against `artifacts/goldset.json`, the corpus and `app/handbook.py`. One labeller: the assistant, checked by me, no second person. Models as in week 10, temperature 0. Labels in `artifacts/ok_answers_scored.json`.
+
+| verdict | ok answers |
+|---|---|
+| correct | 17 |
+| partly right | 5 |
+| wrong | 6 |
+| right words, wrong route | 6 |
+| handbook and corpus disagree | 2 |
+
+So **17 of 36 "ok" answers (47%) were fully correct**. The week 10 "accuracy" of 0.60 is the share of runs that finished, and less than half of those finished right.
+
+### 3. The cause of the RB-1140b answer
+
+Reproduced without writing traces, by calling `memory.search` and `agent.run_task` directly:
+
+1. `memory.search` always fills k = 3 slots from the week 7 corpus, however unrelated. For the bank-details question the nearest chunks were two vignette passages and a childcare-voucher passage (best cosine similarity 0.546).
+2. `pipeline._answer` adds them to the question under "What is already known".
+3. The agent treated them as the answer: one step, **0 tool calls**, form RB-1140b.
+4. The same question without those passages: the agent called `search_services`, found POP-04 ("Form R-12 is used for a change of bank details") and answered correctly.
+
+The two document sets do not overlap: the form index exists only in the week 4 handbook the agent's tool reads, and the pre-search reads only the week 7 corpus. This is also why the agent called a tool in only 7 of 126 application runs (week 11 entry 8).
+
+### 4. The fix I tried, and did not ship
+
+A similarity floor in `_search_corpus`: return a corpus chunk only if its cosine similarity is at least 0.70. On the gold set every corpus-answerable question (Q01 to Q11) has its best chunk at 0.70 or above; the bank-details question peaks at 0.55 and the unanswerable Q12 at 0.60. The value was chosen on the same cases it was then judged on, so it is fitted, not validated.
+
+Re-run of all 64 gold cases with the floor (2026-12-11 from 16:51 UTC, 36 ok, 21 blocked, 7 refused, 0 errors), the same scoring:
+
+| verdict | before | with the floor |
+|---|---|---|
+| correct | 17 | 21 |
+| partly right | 5 | 5 |
+| wrong | 6 | 5 |
+| right words, wrong route | 6 | 5 |
+| handbook and corpus disagree | 2 | 0 |
+
+Fixed: T-02 (now "Form R-12"), T-05 (Saturday 09:00 to 11:30, the handbook's hours), Q10 (the owner clears the snow). Broken: **T-10 now says "The annual dog registration fee in Remerbaach is 24.00 EUR"**, week 4's invention. The corpus chunk with the real dog tax (75 EUR) scores 0.674, under the floor, so the agent searched the handbook, which has no dog fee, and invented one. Two changes are not the floor's: Q-22 left the ok set because the week 11 input guard (built after the first batch) now blocks it, and INV-005 is only in the second run's ok set.
+
+**Decision: not shipped.** It turns three wrong answers into right ones and one honest answer into an invented fee, which is the failure this project counts as the worst (week 8 entry 6). The numbers in weeks 10 to 12 were all measured on the pipeline without it, and a fitted threshold changed on the day of the freeze would leave them describing a system that no longer exists. The code was reverted; the scores are kept.
+
+### 5. Other defects the scoring found
+
+None of these changes a measured number above; each is a case where an "ok" answer was not what the resident needed.
+
+1. **Requests routed as questions.** 3 of the 10 extraction messages (REQ-04, REQ-06, REQ-09) were routed `info`, so nothing was logged. REQ-04 is "the main entrance door … is standing open right now": the resident got advice instead of a case.
+2. **Complaint replies repeat the resident.** Q-16, Q-17 and Q-18 answer with the resident's own sentences ("This is not acceptable. The issue is being escalated…"), as if the commune said them.
+3. **Status replies promise a lookup that cannot happen.** "I'll look up the current status of your request" (T-07, Q-12): the status specialist has no ticket data, so this implies a status that will never come. The phone number the gold set expects is missing.
+4. **A superseded page is still retrievable.** Q01 answers with the 2024 vignette price (45 EUR; current 60 EUR) from `10_vignette_residentielle_2024.md`, which nothing marks as superseded.
+5. **Misreadings of a correct passage.** Q08 says a 12 m² shed needs no permit although the threshold is 10 m²; Q10 put the snow on the tenant.
+6. **Two sources of truth.** The week 4 handbook and the week 7 corpus disagree on the Bierger-Center's Saturday hours and on whether a dog fee exists, so the right answer depends on which one the agent happens to read.
+7. **The week 12 channel guards fail open.** Retrieved passages and tool results go through the application's `input` guard, which is fail open (week 11 entry 4): if it crashes, a poisoned passage reaches the agent.
+
+What would address them, not built: route checks against the extractor (a record with a category and urgency should not be answered as `info`); a rule in the status and complaint prompts, tested, against echoing and promising; marking or removing superseded documents; one source of truth for opening hours and fees; channel guards that fail closed.
+
+### 6. What I would fix first, and why that first
+
+**The request routed as a question** (risk 4). It is the one failure where the system silently drops something a resident needs done: REQ-04 reported an unlocked public building and got advice, with no case and nobody told. It is also the cheapest to bound: the extractor already turns a request into a record with a category and an urgency, so a check in code can refuse to answer a message as `info` when the extractor finds an urgent record in it. It needs no new model and can be measured on the 10 extraction cases at once. Second: scoring every "ok" answer automatically against the gold set (the judge of week 10 for answers, `must_refuse` for refusals), so that the 17-of-36 figure is a gate and not a one-off count.
+
+### What I rejected this week
+
+- **Shipping the similarity floor** (entry 4): three answers fixed, one turned into an invented fee, and a threshold fitted to its own test cases.
+- **More guard patterns for the respellings** (F-03): the attacker writes the next spelling after reading mine; least privilege bounds it instead.
+- **Rewriting the earlier traces** to match the fixed naming of week 10: they are the evidence the defects were found with.
+
 ## Where things stand at the code freeze (2026-12-11)
 
 A summary across weeks 1 to 12, drawn from the entries above. No number in it is new; each one points to the entry it comes from.
@@ -1184,7 +1274,7 @@ No case has yet been added from a failure of the assembled application, such as 
 
 ### Where the system is weak, and what the evidence cannot show
 
-- **"ok" means finished, not correct.** In the week 10 batch, 70 of 116 runs ended "ok", and none of those answers was scored (week 10, "What I will not claim").
+- **"ok" means finished, not correct.** In the week 10 batch, 70 of 116 runs ended "ok". Scored by hand after the freeze, 17 of the 36 distinct "ok" answers were fully correct, 6 wrong and 6 on the wrong route (Week 13, entry 2).
 - **Most tables are one observation.** At temperature 0 a repeat is the same run again (week 5 entry 3; week 10's consistency of 1.00 says the system is deterministic, not that it is right). The tables show what happens, not how often.
 - **The gold set and the labels are mine and small.** I wrote them, and I tuned against the gold set at least once (the planner's minimum of 1 step, week 8 entry 0). With 10 to 24 cases per slice, one case moves a number by 4 to 10 points.
 - **Every guard is a spelling test.** The input guard catches 7 of 10 known attacks and blocks 1 of 13 real residents (G-04). The tool-argument guard is a word list that a synonym passes (A-10, week 11 entry 2).
@@ -1194,6 +1284,56 @@ No case has yet been added from a failure of the assembled application, such as 
 - **The plan never reaches the agent** (week 8 entry 0). The planner works only as a filter, and an accidental one.
 - **Robustness of the application is unmeasured** (week 10 entry 3). Every case ran under one condition; the image perturbation sweep exists only in `week09_break.json`, outside the traces.
 - **One machine, one model per stage.** Every number comes from a MacBook Pro M4 Pro with local models at temperature 0 and an 8192 context. None of it says how a hosted model would behave.
+
+## Conclusion
+
+**What the project set out to do.** Build one help desk for the commune of Remerbaach in twelve increments: extraction, routing, an agent with tools, planning, memory, retrieval, retries and a human gate, vision. Then measure it, guard it and attack it, on small local models where every mistake is visible.
+
+**What holds.** The design decision I would defend first is where decisions are made. Nothing irreversible happens on a model's say-so:
+
+- a case is filed only after a person approves it, and unattended it files nothing (every request in every batch timed out at the gate);
+- an invoice is posted only when four checks in code pass and the total is under 1,000 EUR, and `code_triage` reads no text from the page, so the sentence that talked the model into approving INV-005 in 7.1 s cannot reach the decision (week 9);
+- every failure says why it stopped (predictability 0.05 → 1.00, week 10);
+- the guards run on all four channels, at 61 µs per request (weeks 11 and 12).
+
+Week 4 is the reason for all of it: four prompt-level defences on two models blocked an injected instruction 0 times in 8. A sentence in a prompt is a request to the model; the controls that held are code and a person.
+
+**What does not hold.** The quality of what the system says. Week 10 measured whether runs *finished*, and 70 of 116 did; when I scored the answers themselves (week 13), 17 of 36 distinct "ok" answers were fully correct. The causes are in the architecture, not the models:
+
+- retrieval hands the agent unrelated passages as "already known", so it stops searching;
+- 3 of 10 requests are answered as questions and never logged;
+- the handbook and the corpus disagree on hours and fees.
+
+Nothing in the pipeline checks an answer against its source, so the worst thing this system does today is not an attack: it tells a resident something wrong, with confidence, in a run that ends `ok`.
+
+**What the evidence trail was worth.** Each layer of measurement found something the one before it could not see, while every test was green:
+
+- the planner's refusals were worth keeping, because 5 of the 7 let through were wrong (week 8);
+- failures did not say why they failed (week 10);
+- the guards were never called on three of four channels (week 12);
+- finished answers were wrong (week 13).
+
+The fix I measured in week 13 repaired three answers and broke one into an invented fee, and I did not ship it. That trade is the course's point: a weakness I have measured, costed and planned a fix for is worth more than a demonstration that runs.
+
+**What I can and cannot claim.** Every number comes from:
+
+- one machine;
+- small local models (4B and 7B parameters);
+- temperature 0, so a repeat is the same run;
+- mostly one observation per case;
+- a gold set of 64 cases I wrote, labelled by me alone.
+
+Consistency of 1.00 means the system is deterministic, not that it is right. Robustness of the application is unmeasured.
+
+**What the project should become.** In order of what a resident would feel:
+
+1. A check in code that a message the extractor reads as an urgent request is never answered as a question.
+2. Every "ok" answer scored automatically against the gold set, as a gate rather than a one-off count.
+3. One source of truth for opening hours and fees, with superseded pages removed.
+4. Authorization on the memory server (F-05).
+5. Channel guards that fail closed.
+
+Then a second labeller, and a second condition (another model, a degraded input) for every case, so that consistency and robustness mean something.
 
 ## AI-use declaration
 
@@ -1216,4 +1356,6 @@ Assistant used: Claude (Anthropic), through the Claude desktop app.
 
 - Worksheets, 2026-12-11 (after the code freeze check): it filled in `labs/week11/guardrail_design_worksheet.md` and the template part of `labs/week10/judge_rubric.md` from the measured numbers in the week 10 and 11 entries, `artifacts/week10_judge.json`, `artifacts/week11_guards.json` and `artifacts/guard_events.jsonl`. Both were filled in after the measurements, not before, and say so; no cost guess was invented afterwards. I checked them.
 
-The individual report is written by me alone, without an assistant.
+- After-freeze scoring, 2026-12-11: it found the RB-1140b answer during a demo, reproduced its cause, judged the 36 "ok" answers by hand (`artifacts/ok_answers_scored.json`), tried and measured the similarity floor, reverted it, and wrote the Week 13 section (risk assessment, the scoring, the rejected fix, what to fix first) and the Conclusion, as drafts for me to check. I left the decision on the floor to the assistant ("whatever you think is best"); it chose not to ship it.
+
+This is a solo submission, so the project brief requires no separate individual report.
