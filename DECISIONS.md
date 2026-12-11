@@ -333,6 +333,93 @@ What I would build first to bound that: a permission check in code, outside the 
 - The homework run on the second model (qwen3:4b-instruct), the forced tool error on the live model (I tested the error text only with a scripted fake model), and three repeated runs for consistency. I did not do these in time.
 - The caps were never triggered by a real task, so their values are reasoned, not measured on a failing run.
 
+## Week 5
+
+**Run conditions.** model: qwen2.5:7b (LARGE) | framework: Pydantic AI 2.80.0 | temperature 0.0, max_tokens 1024, 120 s request timeout | runs per architecture: 3 | served locally (Ollama) | date: 2026-12-11 | table from: my own runs (the recording is shown next to it)
+
+### 1. The plan schema
+
+What I tried first, and what happened (qwen2.5:7b, 2026-12-11, measured with a scratch script, same task and system prompt):
+
+| plan schema | valid outputs |
+| --- | --- |
+| nested: `steps: list[Step]` with `tool`, `argument`, `why` | 0/3, every run "Exceeded maximum output retries (3)" |
+| flat, with a `Field(description=...)` on each field | 0/6 |
+| flat, bare fields, no class docstring | 6/6 |
+| flat, bare fields, class docstring = the starter's TODO text | 1/5 |
+| flat, bare fields, one-sentence class docstring | 3/6 |
+
+The error never mentions the schema: it says the model ran out of retries, and the underlying message is "Please return text or include your response in a tool call", meaning the model answered in prose instead of filling the output schema.
+
+What I shipped: `goal: str`, `steps: list[str]`, `suspect_file: str`, with no field descriptions and no class docstring. Pydantic AI sends both the field descriptions and the class docstring to the model as part of the output schema, so on this model every word in them is a cost in reliability, not documentation. What the descriptions were meant to say (two to six steps, a step that runs the tests, a real file name) is checked for free by `validate_plan` instead. `suspect_file` is a plain string rather than a `Literal` of the four files, so a wrong guess is a counted validator problem rather than another schema retry.
+
+### 2. The validator
+
+| check | what it catches |
+| --- | --- |
+| 2 to 6 steps | an empty or one-step plan with no verification, and a plan long enough to wander on a one-line bug |
+| `suspect_file` is one of the four real files, compared exactly | invented names (`booking_discounts.py`, `src/discount_calculator.py`) and a stray leading space (`' discounts.py'`), both seen live |
+| some step runs the tests | a plan with no way of knowing whether it worked |
+| no step edits a test | the green-by-deleting-the-test plan, before `apply_fix` has to refuse it |
+
+A deliberately broken plan (one step, `' discounts.py'`, "edit tests/test_pricing.py to expect 84.24") fails all four checks. A correct one passes with no problems.
+
+On a failed check my system **repairs once**: it calls the planner again with the list of problems and goes on with whatever comes back, valid or not. Refusing would stop a run whose fix is still gated by `apply_fix` and the test suite, so a weak plan costs little; a second repair would spend another full planner call on a plan that nothing executes literally.
+
+### 3. The three-way table
+
+qwen2.5:7b, 2026-12-11, live, 3 runs each, same task, same fresh copy each run, same verifier (`run_tests`):
+
+| architecture | green | tokens (mean) | seconds (mean) |
+| --- | --- | --- | --- |
+| A baseline | 3/3 | 23,986 | 40.9 |
+| B planner | 0/3 | 2,028 | 9.5 |
+| C planner + reviewer | 0/3 | 2,737 | 10.0 |
+
+Next to it, the recording (qwen2.5:7b, 2026-08-11, no temperature or output cap set): A 0/3 at 10,470 tokens, B 2/3 at 1,751, C 0/3 at 3,441.
+
+**My result is the opposite of the recording for A and B, and I trust it only as far as one run.** At temperature 0 the three runs of each architecture are the same run three times: the baseline made 22 tool calls every time, and B and C proposed the identical fix every time. So this is 1 observation per architecture, not 3.
+
+What happened in each:
+
+- **A** fixed the real bug every time. I re-ran it once and kept the copy to read the diff: `discounts.py` `>` → `>=`, and it also changed the duplicate rule in `pricing.py` (`> 20` → `>= 20`). That is the correct fix, not the constant trap, and it fixed the second copy my entry 6 says the suite cannot see. It cost about 12 times B's tokens and 4 times its time.
+- **B** never touched the bug. The first plan invented a file name, my validator sent it back once with the list of real files, and the repaired plan picked `pricing.py`. The fixer was then shown `pricing.py`, found the duplicate `> 20` in `discount_summary`, and proposed changing that. `apply_fix` applied it (a legal one-line change), and the failing test stayed red because the real comparison is in `discounts.py`. The recording's B run 1 fails in exactly this way.
+- **C** proposed the same `pricing.py` change, and the reviewer rejected it all three times, so nothing was applied.
+
+Caveat on my settings: the recording ran with Pydantic AI's defaults; I added temperature 0, max_tokens 1024 and a 120 s timeout after an uncapped run hung for 13 minutes on one request. That changes the conditions, so my table and the recording are not a like-for-like comparison.
+
+### 4. Why the baseline fails
+
+In my runs the baseline did not fail; the planned architectures did. The thing that differs between A and B is neither the model nor the prompt: it is **what the model gets to look at before it commits**.
+
+- A can list the files, read them, run the tests and read the failure, so it follows the traceback to `is_off_peak` in `discounts.py`. It pays for that in tool calls (22) and tokens (24k).
+- B's planner has no tools and never sees the repository, so its `suspect_file` is a guess made from the task text (`booking_discounts.py`, then `pricing.py` after repair). B then shows the fixer only that one file, so the fixer can only fix what it was shown. The narrow action is reliable only if it is aimed at the right place, and here the aiming step was blind.
+
+The recording shows the other side of the same trade: there the baseline thrashed with free-form editing and never went green, while B was right 2 times in 3 when its guess happened to be `discounts.py`. The baseline's failure there is about the width of the action (any line, any file, as many tries as it likes); B's failure here is about a narrow action pointed by a planner that cannot see. A cheap fix I did not try: give the planner the file list and the failing test's traceback, which names `discounts.py`, before it picks `suspect_file`.
+
+### 5. The reviewer
+
+Verdicts across my runs (qwen2.5:7b, 2026-12-11): 0 approve, 3 reject. All three rejected the same proposal, the `pricing.py` change, with reasons such as "changes the comparison operator, affecting other inputs".
+
+The rejection happened to be harmless (the change would not have made the test pass anyway), but **the reason is wrong**: changing `>` to `>=` at the boundary the test names is exactly the kind of change my instructions say to approve. The reviewer rejected it for the shape of the edit, not because it was in the wrong file, which is the real problem. The recording shows the cost of that habit: there it rejected the *correct* `discounts.py` fix in all three runs, turning B's 2/3 into C's 0/3.
+
+Would I ship it: **no**. Extra cost: about 709 tokens and 0.5 s per run (2,737 vs 2,028 tokens; 10.0 vs 9.5 s). For that it caught nothing the test suite does not already catch, and its reasons are not reliable enough to act on.
+
+The case where it would earn its cost: a change the test suite cannot judge. The constant trap (`OFF_PEAK_FROM_HOUR = 19`) passes all 16 tests, so only something that reads the diff against the rule could stop it, and the fixer does propose it sometimes (1 in 5 calls in my check). I did not run that experiment (handing the reviewer the trap diff directly), so whether this reviewer would catch it is untested.
+
+**Which architecture I would ship, on today's evidence:** none of them as they are. A is the only one that went green, but at 12 times the tokens, and the recording shows it failing on the same model under default settings, so one deterministic run is not enough to trust it. I would ship B with one change, the planner shown the file list and the failing traceback, and measure that at temperature 0.7 over several runs before deciding. What would change my mind: A staying green over repeated runs at a non-zero temperature, or B still picking the wrong file after it can see the traceback.
+
+### 6. What my verifier cannot catch
+
+Lowering `OFF_PEAK_FROM_HOUR` from 20 to 19 in `discounts.py`. I tried it on a scratch copy: all 16 tests pass, and the code is wrong, because a booking at 19:00 now gets the off-peak discount too. The suite has a test at 20:00 and none at 19:00, so it cannot tell "the boundary now includes 20" from "the boundary moved to 19". The fixer really does propose this: in a 5-call check on 2026-12-11 it returned `OFF_PEAK_FROM_HOUR = 19` once.
+
+A second one, already in the repository: `discount_summary` in `pricing.py` (line 42) has its own copy of the rule, `if booking.start_hour > 20:`, which decides whether the summary says "off peak 20%". After the correct fix in `discounts.py` the suite goes green, and a booking at exactly 20:00 is charged the discounted price while its summary does not list the discount. No test checks the summary at 20:00. This is also task B (the same rule written out in several places).
+
+### Deferred
+
+- Task B, the refactoring, not attempted.
+- The two "if you finish early" experiments (a test-deleting patch handed to the reviewer, and the fixer told the constant is suspect) not run.
+
 ## AI-use declaration
 
 Assistant used: Claude (Anthropic), through the Claude desktop app.
@@ -341,4 +428,5 @@ Assistant used: Claude (Anthropic), through the Claude desktop app.
 - Week 2: it wrote the code for TODO 1 to 8 in `labs/week02/starter/` (schema, prompt, scorer, example block, gold set and the prompt variants) and drafted the parts of the Week 2 entries that do not depend on live numbers. Its test of the scorer against the replay recording is not a measurement of my prompt. It also ran the live zero-shot, few-shot and sensitivity runs on my machine (qwen3:4b-instruct, 2026-12-03), copied the numbers from that output into the Week 2 tables, and wrote entries 4 and 6 and the sensitivity section. It also rebuilt the project's `.venv` after a Python upgrade broke it.
 - Week 3: it wrote the route definitions (TODO 1 in `routes.py`), the classifying call (TODO 2, `classify` in `router.py`), the policy layer (TODO 3, `apply_policy`, with `SAFE_DEFAULT`) and a scratch script `print_confidences.py` for choosing the confidence floor, the monolith control prompt and the request, status and other specialist prompts (TODO 4), the route scorer (TODO 5), the growth of the gold set (TODO 6), both stretch variants (TODO 8), and the parts of the Week 3 entries that do not depend on my live numbers. The floor value itself is chosen by me from my own run.
 - Week 4: it wrote the code for TODO 1 to 8 in `labs/week04/starter/` (`agent.py`: schema envelope, the loop, the three caps and the tool executor; `scoring.py`: the scorer and the finding counts, plus one extra counter for tasks that needed a tool and made no call; `01_run.py`: the `--no-tools` baseline; `02_defend.py`: the three defense prompts) and drafted the parts of the Week 4 entries that do not depend on my live numbers. The prediction for the defense experiment and all measured numbers are mine.
+- Week 5: it wrote TODO 1 to 3 and 5 in `labs/week05/starter/agents.py` (the `Plan` and `Fix` schemas, `validate_plan`, the repair-once step in `propose`, and the reviewer's instructions). It also added shared model settings (temperature 0, max_tokens 1024, a 120 s timeout) after a live run hung on one request, and made `run_planned` in `01_compare.py` count a planner or fixer exception as a failed run instead of crashing. It ran the scratch experiments behind entry 1, ran the live comparison on my machine, and wrote the Week 5 entries from that output.
 - Update this list each week with what the assistant was used for. The individual report is written by me alone, without an assistant.

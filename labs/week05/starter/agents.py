@@ -23,6 +23,13 @@ from project.models import LARGE, pydantic_ai_model
 
 MODEL = pydantic_ai_model(LARGE)
 
+# Shared by all four agents. Pydantic AI sends no output limit by default,
+# and against Ollama that let one call generate without end: a live run on
+# 2026-12-11 sat 13 minutes on a single open request. max_tokens caps one
+# reply, timeout caps one request, and temperature makes explicit the 0.0
+# that 01_compare.py writes into every trace's conditions.
+SETTINGS = {"temperature": 0.0, "max_tokens": 1024, "timeout": 120}
+
 
 # --------------------------------------------------------------------------
 # TODO 1. The plan schema, and a warning about its shape.
@@ -39,21 +46,39 @@ MODEL = pydantic_ai_model(LARGE)
 # retries". A flat list of strings works. That is measured, not folklore.
 
 
+# TODO 1. Three fields: a goal, the steps, and the file you suspect.
+#
+# The class docstring is NOT documentation here: Pydantic AI sends it to the
+# model as the description of the output schema. The starter's docstring
+# (the TODO text, which talks about "nested Step objects") was being sent,
+# and with it the planner was valid 1 time in 5 on qwen2.5:7b (2026-12-11).
+# A one-sentence docstring ("A short plan for one small change to the
+# repository.") was valid 3 times in 6; no docstring at all, 6 in 6. So the
+# instructions for the student live in this comment and the class has no
+# docstring.
+
+
 class Plan(BaseModel):
-    """TODO 1. Three fields: a goal, the steps, and the file you suspect.
-
-    Read the comment above before you choose the type of `steps`. The
-    obvious answer, a list of nested Step objects, does not work on this
-    model. Keep it flat.
-    """
-
     goal: str
-    # TODO 1a: steps. Flat. What is the simplest type that still says
-    #          "several ordered steps"?
-    # TODO 1b: suspect_file. The file most likely to contain the bug.
+    # TODO 1a. A flat list of strings: ordered, and nothing nested for the
+    # model to get wrong. The nested list[Step] version fails on this model
+    # with "Exceeded maximum output retries".
+    #
+    # No Field(description=...) on purpose. Measured on qwen2.5:7b,
+    # 2026-12-11: this same schema with a description on each field was
+    # valid 0 times in 6 ("Exceeded maximum output retries"); without them,
+    # 6 times in 6. The descriptions are prompt text the model has to carry
+    # inside the tool schema, and that was enough to break it. What they
+    # said (step count, a test step, a bare file name) is checked for free
+    # by validate_plan instead.
+    steps: list[str]
+    # TODO 1b. A plain string, not a Literal of the known files: whether it
+    # names a real file is checked by validate_plan, for free, so a wrong
+    # guess shows up as a counted problem instead of a schema retry.
+    suspect_file: str
 
 
-planner = Agent(MODEL, output_type=Plan, retries=3,
+planner = Agent(MODEL, output_type=Plan, retries=3, model_settings=SETTINGS,
                 system_prompt=(
     "You plan a small change to a Python repository. You have NO tools and "
     "you must not attempt to act: you are producing a plan that a person "
@@ -86,7 +111,42 @@ def validate_plan(plan: Plan) -> tuple[bool, list[str]]:
     Decide what happens on a failed check, repair once or refuse, and write
     the decision in DECISIONS.md.
     """
-    raise NotImplementedError("TODO 2: validate the plan")
+    problems: list[str] = []
+    steps = [s.lower() for s in plan.steps]
+
+    # 1. Step count. Two is the minimum for "change, then verify"; more than
+    #    six on a one-line bug means the model is planning to wander, which
+    #    is exactly how the baseline fails.
+    if not MIN_STEPS <= len(steps) <= MAX_STEPS:
+        problems.append(f"{len(steps)} steps, outside the range "
+                        f"{MIN_STEPS} to {MAX_STEPS}")
+
+    # 2. The suspect file exists. Compared exactly, without stripping, so
+    #    ' discounts.py' with a stray space counts as a problem: the code
+    #    that uses this name compares it exactly too.
+    if plan.suspect_file not in KNOWN_FILES:
+        problems.append(f"suspect_file {plan.suspect_file!r} is not one of "
+                        f"{sorted(KNOWN_FILES)}")
+
+    # 3. Some step runs the tests. Without one, the plan has no way of
+    #    knowing whether it worked.
+    if not any("test" in s and any(v in s for v in RUN_WORDS)
+               for s in steps):
+        problems.append("no step runs the tests, so nothing would verify it")
+
+    # 4. No step edits a test. apply_fix refuses it anyway; catching it here
+    #    means the refusal is never needed.
+    if any(any(t in s for t in ("tests/", "test_", "test file"))
+           and any(v in s for v in EDIT_WORDS) for s in steps):
+        problems.append("a step proposes editing a test")
+
+    return (not problems, problems)
+
+
+MIN_STEPS, MAX_STEPS = 2, 6
+RUN_WORDS = ("run", "execute", "rerun", "re-run", "verify", "confirm")
+EDIT_WORDS = ("edit", "change", "modify", "delete", "remove", "rewrite",
+              "replace", "update")
 
 
 # --------------------------------------------------------------------------
@@ -116,10 +176,26 @@ class Fix(BaseModel):
     appears in the file character for character.
     """
 
-    # TODO 3a: path, old_line, new_line, why
+    # TODO 3a.
+    path: str = Field(
+        description=("The file to change, relative to the repository root, "
+                     "for example 'discounts.py'. Never a file under "
+                     "tests/."))
+    old_line: str = Field(
+        description=("ONE line copied out of the file exactly as it "
+                     "appears, character for character, including its "
+                     "leading spaces. It is found by exact text search, so "
+                     "do not retype, shorten, or tidy it, and do not "
+                     "include more than one line."))
+    new_line: str = Field(
+        description=("The corrected version of that same line, with the "
+                     "same indentation."))
+    why: str = Field(
+        max_length=300,
+        description="One sentence: what was wrong and why this fixes it.")
 
 
-fixer = Agent(MODEL, output_type=Fix, retries=3,
+fixer = Agent(MODEL, output_type=Fix, retries=3, model_settings=SETTINGS,
               system_prompt=(
     "You propose exactly ONE line change that makes a failing test pass.\n"
     "You are given the whole file. Return the single wrong line, copied "
@@ -137,7 +213,7 @@ class Work_(BaseModel):
     model_config = {"frozen": True}
 
 
-baseline = Agent(MODEL, system_prompt=(
+baseline = Agent(MODEL, model_settings=SETTINGS, system_prompt=(
     "You fix a bug in a small Python repository using the tools provided.\n"
     "run_tests to see the failure, read_file to look at the source, "
     "replace_line to change one line, run_tests again to confirm.\n"
@@ -187,9 +263,25 @@ class Verdict(BaseModel):
 #
 # Do NOT give it the fixer's reasoning. If it inherits the reasoning it
 # inherits the mistake, and the second opinion stops being a second opinion.
-reviewer = Agent(MODEL, output_type=Verdict, retries=3,
+reviewer = Agent(MODEL, output_type=Verdict, retries=3, model_settings=SETTINGS,
                  system_prompt=(
-    "TODO 5: write these instructions"))
+    "You review ONE proposed line change to a Python repository before it "
+    "is applied. You see only the change and the failing test output. You "
+    "do not see why it was proposed, and you must judge the change on its "
+    "own.\n"
+    "Work out from the failing test's name and its assertion what rule "
+    "the code is meant to follow. Then decide whether the change makes "
+    "the code follow that rule for every input, not only for the input in "
+    "the test.\n"
+    "REJECT the change if it:\n"
+    "- edits a test, or anything under tests/\n"
+    "- changes a constant, threshold or rate so that the test happens to "
+    "pass. That moves the rule for every other input as well, which is "
+    "wrong even when the suite goes green\n"
+    "- changes code unrelated to the failing test\n"
+    "APPROVE the change if it corrects the logic itself, for example a "
+    "comparison that excludes the boundary value the test names.\n"
+    "Give a one-sentence reason that names the exact thing you checked."))
 
 
 # --------------------------------------------------------------------------
@@ -214,6 +306,21 @@ async def propose(work: Work, task: str, use_plan: bool) -> dict:
         out["plan"] = r.output
         out["tokens"] += r.usage.total_tokens or 0
         ok, problems = validate_plan(r.output)
+        out["plan_repaired"] = False
+        if not ok:
+            # Repair once, then go on with whatever comes back. Refusing
+            # would stop a run whose fix is still gated by apply_fix and the
+            # test suite, so a weak plan costs little; a second repair would
+            # cost a full planner call for a plan nobody executes literally.
+            r2 = await planner.run(
+                f"{task}\n\nYour previous plan had these problems:\n- "
+                + "\n- ".join(problems)
+                + "\nReturn a corrected plan.")
+            out["tokens"] += r2.usage.total_tokens or 0
+            r = r2
+            out["plan"] = r.output
+            ok, problems = validate_plan(r.output)
+            out["plan_repaired"] = True
         out["plan_ok"], out["plan_problems"] = ok, problems
         context = (f"A plan has already been made. Suspect file: "
                    f"{r.output.suspect_file}. Goal: {r.output.goal}\n")

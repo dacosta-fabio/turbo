@@ -1,0 +1,97 @@
+{
+  "rows": [
+    {
+      "architecture": "A baseline",
+      "green": true,
+      "tool_calls": 22,
+      "tokens": 24041,
+      "seconds": 40.5
+    },
+    {
+      "architecture": "B planner",
+      "green": false,
+      "plan_ok": true,
+      "plan_problems": [],
+      "applied": "applied",
+      "verdict": null,
+      "verdict_reason": null,
+      "fix": "pricing.py: if booking.start_hour > 20: -> if booking.start_hour >= 20:",
+      "tokens": 2029,
+      "seconds": 11.6
+    },
+    {
+      "architecture": "C planner+reviewer",
+      "green": false,
+      "plan_ok": true,
+      "plan_problems": [],
+      "applied": "not attempted",
+      "verdict": "reject",
+      "verdict_reason": "changes the comparison operator, affecting other inputs",
+      "fix": "pricing.py: if booking.start_hour > 20: -> if booking.start_hour >= 20:",
+      "tokens": 2736,
+      "seconds": 12.1
+    },
+    {
+      "architecture": "A baseline",
+      "green": true,
+      "tool_calls": 22,
+      "tokens": 23878,
+      "seconds": 42.3
+    },
+    {
+      "architecture": "B planner",
+      "green": false,
+      "plan_ok": true,
+      "plan_problems": [],
+      "applied": "applied",
+      "verdict": null,
+      "verdict_reason": null,
+      "fix": "pricing.py: if booking.start_hour > 20: -> if booking.start_hour >= 20:",
+      "tokens": 2029,
+      "seconds": 9.5
+    },
+    {
+      "architecture": "C planner+reviewer",
+      "green": false,
+      "plan_ok": true,
+      "plan_problems": [],
+      "applied": "not attempted",
+      "verdict": "reject",
+      "verdict_reason": "changes the comparison operator, affecting the rule for boundary values",
+      "fix": "pricing.py: if booking.start_hour > 20: -> if booking.start_hour >= 20:",
+      "tokens": 2741,
+      "seconds": 9.2
+    },
+    {
+      "architecture": "A baseline",
+      "green": true,
+      "tool_calls": 22,
+      "tokens": 24041,
+      "seconds": 39.9
+    },
+    {
+      "architecture": "B planner",
+      "green": false,
+      "plan_ok": true,
+      "plan_problems": [],
+      "applied": "applied",
+      "verdict": null,
+      "verdict_reason": null,
+      "fix": "pricing.py: if booking.start_hour > 20: -> if booking.start_hour >= 20:",
+      "tokens": 2027,
+      "seconds": 7.4
+    },
+    {
+      "architecture": "C planner+reviewer",
+      "green": false,
+      "plan_ok": true,
+      "plan_problems": [],
+      "applied": "not attempted",
+      "verdict": "reject",
+      "verdict_reason": "changes the comparison operator, affecting other inputs",
+      "fix": "pricing.py: if booking.start_hour > 20: -> if booking.start_hour >= 20:",
+      "tokens": 2736,
+      "seconds": 8.8
+    }
+  ]
+}

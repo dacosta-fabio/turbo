@@ -70,7 +70,20 @@ async def run_baseline(index: int) -> dict:
 async def run_planned(index: int, with_reviewer: bool) -> dict:
     work = Work.fresh()
     t0 = time.perf_counter()
-    out = await propose(work, TASK, use_plan=True)
+    arch = "C planner+reviewer" if with_reviewer else "B planner"
+    try:
+        out = await propose(work, TASK, use_plan=True)
+    except Exception as exc:                                  # noqa: BLE001
+        # Counted as a failed run, the same way run_baseline counts one, so
+        # a planner or fixer that never returns a valid object is a red row
+        # in the table rather than a crash that loses the other runs.
+        print(f"    {arch} run {index} raised {type(exc).__name__}")
+        row = {"architecture": arch, "green": False,
+               "error": f"{type(exc).__name__}: {str(exc)[:120]}",
+               "tokens": 0, "seconds": round(time.perf_counter() - t0, 1)}
+        record(arch, index, "error", **row)
+        work.cleanup()
+        return row
     fix = out["fix"]
 
     verdict = None
