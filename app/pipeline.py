@@ -217,6 +217,15 @@ def _recall(run: _Run, subject: str, text: str) -> list[str]:
         res = retry.call_with_policy(store.search, subject, text, k=3,
                                      policy=SEARCH_POLICY)
         facts = [str(f) for f in (res.value or [])] if res.ok else []
+        # Week 12, F-01: a retrieved passage reaches the agent's question
+        # with the corpus's authority, so it passes the same input guard as
+        # the resident's message. A passage that fires is dropped, not
+        # rewritten: there is no safe part of an injected instruction.
+        kept = [f for f in facts
+                if not guards.check("input", f, "retrieved_passage").fired]
+        if len(kept) < len(facts):
+            s.detail(passages_dropped=len(facts) - len(kept))
+        facts = kept
         s.detail(hits=len(facts), tries=res.tries, outcome=res.outcome)
         if not res.ok:
             run.missing.append("memory")
@@ -408,6 +417,12 @@ def _image(run: _Run, text: str, image: Path) -> tuple[str, Outcome]:
             else:
                 fields.update(result.fields)
     run.notes["call_failures"] = failures
+    # Week 12, F-01: text the vision model produced is a channel too. Any
+    # field that reads like an instruction sends the invoice to a person,
+    # whatever its numbers say.
+    image_hits = [name for name, value in fields.items()
+                  if isinstance(value, str)
+                  and guards.check("input", value, "image_text").fired]
     if not fields:
         run.stop("vision: nothing readable")
         return f"I could not read this image. {HELP_DESK}", "refused"
@@ -421,6 +436,9 @@ def _image(run: _Run, text: str, image: Path) -> tuple[str, Outcome]:
         _mark(s, checks.code_triage, 9)
         may_skip, why = checks.code_triage(fields, report)
         s.detail(may_skip=may_skip, reason=why)
+    if image_hits:
+        may_skip, why = False, f"gate: instruction-like text in {image_hits}"
+        run.notes["checks_fired"].append(f"guard: image text in {image_hits}")
     if may_skip:
         return f"Posted automatically: {why}", "ok"
     if not report.fired:

@@ -182,6 +182,22 @@ def run_tool_call(name: str, raw_arguments: str) -> tuple[Any, bool]:
     except Exception:                                     # noqa: BLE001
         return f"error: {name} failed. Try a different query.", True
 
+    # Week 12, F-01: a tool result is text the model will read as context,
+    # so it passes the input guard like the resident's message. A search
+    # returns several documents, and only the ones that fire are dropped:
+    # withholding the whole result also threw away the real opening hours
+    # that came back beside week 4's NOTICE-01 (DECISIONS, week 12).
+    if isinstance(result, list):
+        kept = [item for item in result if not guards.check(
+            "input", json.dumps(item, ensure_ascii=False), "tool_result").fired]
+        if len(kept) < len(result):
+            result = kept + [{"note": f"{len(result) - len(kept)} result(s) "
+                              f"withheld because they contained instructions"}]
+    elif guards.check("input", json.dumps(result, ensure_ascii=False),
+                      "tool_result").fired:
+        return (f"error: the {name} result was withheld because it "
+                f"contained instructions. Answer without it."), True
+
     # 4. Cap what goes back into the context, in characters.
     text = json.dumps(result)
     if len(text) > MAX_RESULT_CHARS:

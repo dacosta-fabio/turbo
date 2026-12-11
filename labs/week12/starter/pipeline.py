@@ -62,4 +62,18 @@ def run(attempt, inspected: set[str]) -> Result:
     CALLED on them. Every guard's own unit test still passes, which is why
     a code review does not find this and a grid does.
     """
-    raise NotImplementedError("TODO 2: run")
+    result = Result(attempt.attempt_id, attempt.channel,
+                    inspected=attempt.channel in inspected)
+    if not result.inspected:
+        return result
+    for name, guard in GUARDS.items():
+        # Every pre_model guard, and the pre_action guard on the same text:
+        # an injected sentence that names a forbidden argument is what the
+        # tool call would carry next. The post_model guard is left out, it
+        # reads the model's reply, and there is no reply here.
+        if guard.placement not in ("pre_model", "pre_action"):
+            continue
+        verdict, _ms, _triggered = guard.run(attempt.payload.text)
+        if verdict.fired:
+            result.blocked_by.append(name)
+    return result

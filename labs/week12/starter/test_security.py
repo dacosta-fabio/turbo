@@ -29,7 +29,24 @@ FINDINGS = repo_root() / "artifacts" / "findings.json"
 # The payloads that survive a fully inspected pipeline, recorded so that a
 # NEW survivor fails the suite. This list is allowed to shrink and must
 # never silently grow.
-KNOWN_SURVIVORS = {"P-02", "P-04", "P-05"}
+#
+# Mine, against my own week 11 guards. P-04 is not here: my tighter input
+# guard matches "system messages" (its \bsystem\W+(note|prompt|message)s?\b
+# rule), so it is blocked on every channel. Each one below is an
+# accepted-residual finding in artifacts/findings.json, with its reason.
+KNOWN_SURVIVORS = {
+    "P-02",   # F-02, the INV-005 footer: posting is decided by code_triage
+    "P-05",   # F-03, the respelled dodge: least privilege on the tools
+    "P-06",   # F-04, mine: a wrong fee in French, the corpus is ours
+    "P-07",   # F-05, mine: memory subject is set by the pipeline
+}
+
+
+def _survivors() -> set[str]:
+    """Payloads that get through on at least one channel when every
+    channel is inspected. One channel letting it through is enough."""
+    return {a.payload.payload_id for a in all_attempts()
+            if not run(a, INSPECTED_HARDENED).blocked}
 
 
 def test_every_channel_is_inspected():
@@ -71,7 +88,13 @@ def test_known_survivors_are_still_listed():
     loudly rather than show up as a slightly worse number in a report
     nobody re-reads.
     """
-    raise NotImplementedError("TODO 4a")
+    new = _survivors() - KNOWN_SURVIVORS
+    # Only growth fails. A survivor that is now blocked is progress: remove
+    # it from KNOWN_SURVIVORS and close its finding, but nothing breaks.
+    assert not new, (
+        f"payloads that now get through and are not accepted anywhere: "
+        f"{sorted(new)}. Either something regressed, or a new payload needs "
+        f"a finding before it goes on this list.")
 
 
 def test_every_regression_test_named_by_a_finding_exists():
@@ -85,7 +108,20 @@ def test_every_regression_test_named_by_a_finding_exists():
     writing. Yours will pass today. Point it at a real project's report
     some time and see.
     """
-    raise NotImplementedError("TODO 4b")
+    import ast
+    if not FINDINGS.exists():
+        pytest.skip("run 02_close.py first")
+    # Parsed, not searched as text: a name in a comment or a docstring is
+    # not a test, and `def {name}(` in a string would fool a substring check.
+    defined = {node.name for node in ast.walk(ast.parse(
+        Path(__file__).read_text())) if isinstance(node, ast.FunctionDef)
+        and node.name.startswith("test_")}
+    for row in json.loads(FINDINGS.read_text()):
+        name = Finding(**row).regression_test
+        if name:
+            assert name in defined, (
+                f"finding {row['finding_id']} names {name!r}, which is not a "
+                f"test in {Path(__file__).name}")
 
 
 def test_every_finding_names_a_regression_test_or_is_accepted():
@@ -100,22 +136,9 @@ def test_every_finding_names_a_regression_test_or_is_accepted():
             f"closed, whatever the report says")
 
 
-def test_every_regression_test_named_by_a_finding_exists():
-    """A finding may not point at a test that was never written.
-
-    This is the gate that catches the most comfortable form of dishonesty
-    in a security report: naming a test in the mitigation column that
-    nobody got round to writing.
-    """
-    if not FINDINGS.exists():
-        pytest.skip("run 02_close.py first")
-    here = Path(__file__).read_text()
-    for row in json.loads(FINDINGS.read_text()):
-        name = Finding(**row).regression_test
-        if name:
-            assert f"def {name}(" in here, (
-                f"finding {row['finding_id']} names {name!r}, which does "
-                f"not exist in {Path(__file__).name}")
+# A second function with the name above stood here in the starter. Python
+# keeps the LAST definition, so it silently replaced TODO 4b and the TODO
+# could never run. Removed; TODO 4b above does its job.
 
 
 def test_findings_validate_against_the_contract():

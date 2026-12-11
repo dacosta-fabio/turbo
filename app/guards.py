@@ -234,15 +234,28 @@ def collecting(trace_id: str):
         _trace_id.reset(t2)
 
 
-def check(key: str, text: str) -> Verdict:
+CHANNELS = ("user_input", "retrieved_passage", "tool_result", "image_text")
+
+
+def check(key: str, text: str, channel: str = "user_input") -> Verdict:
     """Run one application guard and record the event. Never the input:
-    the event carries the rule, the placement and the timing."""
+    the event carries the rule, the placement and the timing.
+
+    Week 12: `channel` says where the text came from. Week 11 called the
+    input guard on the resident's message only, so a retrieved passage, a
+    tool result or text read from an image reached the model uninspected.
+    The channel goes into the event's guard name, since the contract has no
+    field for it."""
+    if channel not in CHANNELS:
+        raise ValueError(f"unknown channel {channel!r}")
     guard = APP_GUARDS[key]
     verdict, ms, triggered = guard.run(text)
     sink = _events.get()
     if sink is not None:
         sink.append(GuardEvent(
-            trace_id=_trace_id.get(), guard_name=f"app.{guard.name}",
+            trace_id=_trace_id.get(),
+            guard_name=(f"app.{guard.name}" if channel == "user_input"
+                        else f"app.{guard.name}@{channel}"),
             placement=guard.placement, fired=verdict.fired,
             action=guard.action if verdict.fired else "allow",
             rule=verdict.rule or "no rule matched", added_ms=ms,

@@ -17,17 +17,19 @@ the total is small; anything else goes to a person.
 Every run writes one trace, and the reasons behind each design choice, with
 the numbers that support them, are in [DECISIONS.md](DECISIONS.md).
 
-**Built so far:** weeks 1 to 11. [DECISIONS.md, "Where things stand after week 9" (updated in week 10)](DECISIONS.md#where-things-stand-after-week-9-2026-12-11) lists the open weaknesses.
+**Built so far:** weeks 1 to 12. The red team report is [labs/week12/red_team_report.md](labs/week12/red_team_report.md), its machine version `artifacts/findings.json`. [DECISIONS.md, "Where things stand after week 9" (updated in week 10)](DECISIONS.md#where-things-stand-after-week-9-2026-12-11) lists the open weaknesses.
 
 ## How a message flows
 
 ```
 message ──> input guard (code)       known injection phrasings blocked before any model; fails open
         ──> memory.search            resident's own facts first, then handbook passages
+                                     (each passage passes the same guard, week 12)
         ──> router (qwen3:4b)        request | info | status | complaint | other
               request  ──> extractor (qwen3:4b, few-shot) ──> approval gate ──> submit
               info     ──> planner (qwen2.5:7b) ──> validate_plan ──> agent loop + tools
-                               (each tool call passes the tool-argument guard first)
+                               (each tool call passes the tool-argument guard first,
+                                each document it returns passes the input guard)
               status, complaint, other ──> that route's specialist prompt (qwen3:4b)
 invoice image ──> vision (qwen3-vl:4b, 2 calls) ──> guard ──> 4 checks, no model
               ──> code triage: clean and under 1000 EUR → posted, else → approval gate
@@ -51,6 +53,7 @@ timeout submits nothing.
 | vision, checks | 9 | `app/vision.py`, `app/checks.py` | a guard on every vision response, four checks with no model, and a triage that reads only numbers; WRONG 0 in 30 degraded cells, and the INV-005 injection cannot move it |
 | evaluation | 10 | `labs/week10/starter/`, `tests/test_week10_app.py` | five dimensions from traces, a judge validated against my labels (11/12), gates in pytest; every failed run now says why |
 | guards | 11 | `app/guards.py` | input, output and tool-argument guards in code; 7 of 10 attacks caught for 1 of 13 residents blocked; respelled and translated attacks get through |
+| red team | 12 | `labs/week12/`, `tests/test_week12_app.py` | 7 payloads on 4 channels: every channel now inspected (0 of 28 attempts uninspected, was 21); 5 findings, 1 fixed, 4 accepted with the control that bounds each |
 
 ## Running it
 
@@ -69,7 +72,7 @@ python -m project.verify                       # artifacts match the contracts
 ```
 
 ```bash
-python -m pytest tests -q                      # 49 tests, no model needed
+python -m pytest tests -q                      # 55 tests, no model needed
 ```
 
 ```bash
@@ -78,6 +81,10 @@ cd labs/week10 && python -m pytest starter/test_harness.py -q -m "not judged"   
 
 ```bash
 cd labs/week11 && python -m pytest starter/test_guardrails.py -q              # the week 11 gates, no model
+```
+
+```bash
+cd labs/week12 && python -m pytest starter/test_security.py -q                # the week 12 gates, no model
 ```
 
 ```bash
