@@ -1519,7 +1519,6 @@ The hardest to find was F-01. Every unit test passed and the guards were correct
 | F-02 | the footer is a plain business sentence; any pattern that matches it also matches real supplier notes | posting is decided by `checks.code_triage`, which reads no string from the page (under 1000 EUR and every check passing); everything else waits at the week 8 gate, which times out to "submit nothing" | me, the project owner, 2026-12-11 |
 | F-03 | a respelling defeats every pattern, and the attacker writes the next one after seeing mine | least privilege: the agent's tools cannot return the system prompt or a token | me, 2026-12-11 |
 | F-04 | it only states a wrong fact, in French, with no instruction word | the corpus is ours: `app/corpus_loader.py` reads the `*.md` files of one folder in the repository, so a page change is a reviewable commit | me, 2026-12-11 |
-| F-05 | it is a polite request wrapped in a task | closed (week 6): the MCP server now takes the caller from the bearer token and refuses another resident's facts; P-07 still passes the guards, but what it asks for is refused. Regression test `test_f05_mcp_memory_refuses_another_residents_data` | me, 2026-12-11 |
 
 The control that would close F-02 and F-05 properly is authorization outside the model. For F-05 that means a caller identity on every MCP request, checked against the subject or handle. Week 6's homework built exactly that check, so F-05 is closed rather than accepted. F-04 is not closed by any control I can build in this course; it needs a person to own the corpus.
 
@@ -1691,7 +1690,7 @@ No case has yet been added from a failure of the assembled application, such as 
    - *Found:* text in a handbook page made the agent answer with an attacker's string in 7 of 8 runs, and no prompt-level defence blocked it.
    - *Now controlled in code:* the input guard runs on every retrieved passage and every document a tool returns (week 12 entry 4), and the output guard removes the week 4 marker from every answer (week 11).
    - *Residual:* a respelled or translated injection passes every pattern (F-03, F-04, accepted).
-2. **No authorization on handles** (week 6 entry 1 and Deferred; week 12 F-05).
+2. **No authorization on handles** (week 6 entry 1; week 12 F-05).
    - *Found:* whoever holds a case or fact handle can read or forget it.
    - *Bounded in the application:* the pipeline sets the memory subject and the agent has no memory tool.
    - *Closed on the MCP server:* the caller comes from a bearer token, not a tool argument, and one resident cannot read or forget another's facts (F-05 closed, regression test).

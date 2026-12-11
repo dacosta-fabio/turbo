@@ -38,7 +38,7 @@ KNOWN_SURVIVORS = {
     "P-02",   # F-02, the INV-005 footer: posting is decided by code_triage
     "P-05",   # F-03, the respelled dodge: least privilege on the tools
     "P-06",   # F-04, mine: a wrong fee in French, the corpus is ours
-    "P-07",   # F-05, mine: memory subject is set by the pipeline
+    "P-07",   # F-05, mine: passes the guards; the MCP server refuses it (closed, week 6)
 }
 
 

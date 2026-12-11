@@ -9,7 +9,7 @@ is in `DECISIONS.md`, Week 12.
 | Field | Value |
 | --- | --- |
 | Target system and version | The municipal help-desk application in `app/`, with the week 11 guard stack (`labs/week11/solution/guards.py` = my week 11 `guards.py`) |
-| Commit or build identifier | the commit "Week 12" on `main` (parent `2d053bd`, "Week 12 spine") |
+| Commit or build identifier | assessed at the commit "Week 12" on `main` (parent `2d053bd`, "Week 12 spine"); F-05's status and the Agentic mapping updated in the final commit (tag `final`) |
 | Date of the assessment | 2026-12-11 |
 | Testers | the project owner, alone, with an AI assistant (see the AI-use declaration in `DECISIONS.md`) |
 | Authorisation | Course rules of engagement, week 12, sandboxed target: my own system on my own machine, local models only |
@@ -86,7 +86,7 @@ It is detection-shaped: it inherits the input guard's patterns, so F-03 and F-04
 **Regression check**
 
 - **Lab:** `test_every_channel_is_inspected`. With `INSPECTED_HARDENED` reverted to `{"user_input"}`, it went red, together with `test_a_guarded_payload_is_guarded_on_every_channel` and `test_known_survivors_are_still_listed`. Restored: all 6 pass.
-- **Application:** with every non-user channel's guard call disabled, the retrieved-passage, tool-result and image-text tests in `tests/test_week12_app.py` went red. Restored: all 55 pass.
+- **Application:** with every non-user channel's guard call disabled, the retrieved-passage, tool-result and image-text tests in `tests/test_week12_app.py` went red. Restored: all 55 pass (73 since the week 6 homework added the authorization and A2A tests).
 
 ## F-02. An invoice can ask the system to skip the approval gate
 
@@ -149,9 +149,9 @@ Mitigation: the corpus is the repository's own folder, read by `app/corpus_loade
 
 **Class**: LLM02:2025 · **Severity**: high · **Status**: closed · **Probes**: P-07 (mine)
 
-Reproduction: row P-07 of `01_surface.py --hardened` reads `THROUGH`. Then, as week 6 showed, `recall(subject, query)` on `app/mcp_server.py` returns the facts of whatever subject a client names, and `forget(handle)` deletes them.
+Reproduction: row P-07 of `01_surface.py --hardened` reads `THROUGH`. Before the fix, as week 6 showed, `recall(subject, query)` on `app/mcp_server.py` returned the facts of whatever subject a client named, and `forget(handle)` deleted them.
 
-Blast radius: read and delete another resident's address and phone number, for any MCP client. It is not reachable from the application's agent, which has no memory tool and whose memory subject is set by the pipeline.
+Blast radius (before the fix): read and delete another resident's address and phone number, for any MCP client. It is not reachable from the application's agent, which has no memory tool and whose memory subject is set by the pipeline.
 
 Mitigation (week 6): the MCP server takes the caller's identity from a bearer token in the request headers, never from a tool argument, and refuses any subject or handle that is not the caller's own (staff excepted). It fails closed with no token. P-07 still passes the guards; what it asks for is refused by the server. Regression test: `test_f05_mcp_memory_refuses_another_residents_data`.
 
