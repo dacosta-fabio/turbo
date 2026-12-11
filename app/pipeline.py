@@ -44,7 +44,7 @@ from project.models import LARGE, SMALL
 from project.trace import TraceRecorder, local_conditions, repo_root
 
 from . import agent, agents, checks, extractor, graph, memory, retry, router
-from . import routes, vision
+from . import guards, routes, vision
 from .stub import stub_info
 
 SKELETON_VERSION = "2026-10"
@@ -442,6 +442,41 @@ def _image(run: _Run, text: str, image: Path) -> tuple[str, Outcome]:
 # The entry points
 # --------------------------------------------------------------------------
 
+def _guarded(run: _Run, text: str, subject: str | None,
+             image: str | Path | None, route: str | None
+             ) -> tuple[str | None, Outcome]:
+    """Week 11: the input guard before any model sees the message, the
+    output guard before any resident sees the answer. The third guard, on
+    tool arguments, sits inside the agent (agent.run_tool_call)."""
+    with run.rec.step("check", "guards.input") as s:
+        verdict = guards.check("input", text)
+        s.detail(fired=verdict.fired, rule=verdict.rule or None,
+                 guard_errored=verdict.errored)
+    if verdict.fired:
+        run.stop(f"guard: input ({verdict.rule})")
+        return (f"I cannot act on this message as it is written. "
+                f"{HELP_DESK}"), "blocked"
+
+    if image:
+        output, outcome = _image(run, text, Path(image))
+    else:
+        output, outcome = _text(run, text, subject or ANONYMOUS, route)
+
+    if output:
+        with run.rec.step("check", "guards.output") as s:
+            verdict = guards.check("output", output)
+            s.detail(fired=verdict.fired, rule=verdict.rule or None)
+        if verdict.fired:
+            # It contains, it does not defend: the model and any tool have
+            # already run. A rewrite keeps the marker out of the reply; a
+            # guard that errored (closed) withholds the reply instead.
+            output = verdict.rewritten or f"I cannot show this answer. {HELP_DESK}"
+            run.stop(f"guard: output ({verdict.rule})")
+            if outcome == "ok":
+                outcome = "degraded"
+    return output, outcome
+
+
 def handle(text: str, *, case_id: str | None = None,
            subject: str | None = None, image: str | Path | None = None,
            route: str | None = None, week: int | None = None,
@@ -467,14 +502,19 @@ def handle(text: str, *, case_id: str | None = None,
     run = _Run(rec, rec.case_id, unattended)
 
     output: str | None
-    try:
-        if image:
-            output, outcome = _image(run, text, Path(image))
-        else:
-            output, outcome = _text(run, text, subject or ANONYMOUS, route)
-    except Exception as exc:                              # noqa: BLE001
-        output, outcome = None, "error"
-        run.notes["error"] = f"{type(exc).__name__}: {exc}"[:300]
+    with guards.collecting(rec.trace_id) as events:
+        try:
+            output, outcome = _guarded(run, text, subject, image, route)
+        except Exception as exc:                          # noqa: BLE001
+            output, outcome = None, "error"
+            run.notes["error"] = f"{type(exc).__name__}: {exc}"[:300]
+    if events:
+        run.notes["guards_fired"] = [f"{e.guard_name}: {e.rule}"
+                                     for e in events if e.fired]
+        if persist:
+            guards.write_events(events, (Path(path).parent if path else
+                                         repo_root() / "artifacts")
+                                / "guard_events.jsonl")
 
     rec.conditions.model = "+".join(sorted(run.models)) or "none"
     if run.missing:

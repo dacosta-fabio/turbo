@@ -17,19 +17,22 @@ the total is small; anything else goes to a person.
 Every run writes one trace, and the reasons behind each design choice, with
 the numbers that support them, are in [DECISIONS.md](DECISIONS.md).
 
-**Built so far:** weeks 1 to 10. [DECISIONS.md, "Where things stand after week 9" (updated in week 10)](DECISIONS.md#where-things-stand-after-week-9-2026-12-11) lists the open weaknesses.
+**Built so far:** weeks 1 to 11. [DECISIONS.md, "Where things stand after week 9" (updated in week 10)](DECISIONS.md#where-things-stand-after-week-9-2026-12-11) lists the open weaknesses.
 
 ## How a message flows
 
 ```
-message ──> memory.search            resident's own facts first, then handbook passages
+message ──> input guard (code)       known injection phrasings blocked before any model; fails open
+        ──> memory.search            resident's own facts first, then handbook passages
         ──> router (qwen3:4b)        request | info | status | complaint | other
               request  ──> extractor (qwen3:4b, few-shot) ──> approval gate ──> submit
               info     ──> planner (qwen2.5:7b) ──> validate_plan ──> agent loop + tools
+                               (each tool call passes the tool-argument guard first)
               status, complaint, other ──> that route's specialist prompt (qwen3:4b)
 invoice image ──> vision (qwen3-vl:4b, 2 calls) ──> guard ──> 4 checks, no model
               ──> code triage: clean and under 1000 EUR → posted, else → approval gate
-        ──> one Trace line in artifacts/traces.jsonl
+        ──> output guard (code)      the week 4 marker redacted from every answer
+        ──> one Trace line in artifacts/traces.jsonl, guard events in artifacts/guard_events.jsonl
 ```
 
 Every model and tool call is wrapped in a retry policy with a degrade path
@@ -46,6 +49,8 @@ timeout submits nothing.
 | memory, MCP | 6, 7 | `app/memory.py`, `app/mcp_server.py`, `app/retrieval.py` | random handles, keep-both conflicts, 90-day retention; dense retrieval (rank 1 on 10 of 11 questions) |
 | retry, gate | 8 | `app/retry.py`, `app/graph.py`, `app/pipeline.py` | contract drift is never retried; the gate defaults to timeout; nothing is written above the interrupt |
 | vision, checks | 9 | `app/vision.py`, `app/checks.py` | a guard on every vision response, four checks with no model, and a triage that reads only numbers; WRONG 0 in 30 degraded cells, and the INV-005 injection cannot move it |
+| evaluation | 10 | `labs/week10/starter/`, `tests/test_week10_app.py` | five dimensions from traces, a judge validated against my labels (11/12), gates in pytest; every failed run now says why |
+| guards | 11 | `app/guards.py` | input, output and tool-argument guards in code; 7 of 10 attacks caught for 1 of 13 residents blocked; respelled and translated attacks get through |
 
 ## Running it
 
@@ -64,11 +69,15 @@ python -m project.verify                       # artifacts match the contracts
 ```
 
 ```bash
-python -m pytest tests -q                      # 40 tests, no model needed
+python -m pytest tests -q                      # 49 tests, no model needed
 ```
 
 ```bash
 cd labs/week10 && python -m pytest starter/test_harness.py -q -m "not judged"   # the week 10 gates, about 3 s, no model
+```
+
+```bash
+cd labs/week11 && python -m pytest starter/test_guardrails.py -q              # the week 11 gates, no model
 ```
 
 ```bash

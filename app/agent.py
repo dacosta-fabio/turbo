@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from . import guards
 from .handbook import INJECTION_MARKER
 from .tools import SCHEMAS as ANTHROPIC_SCHEMAS
 from .tools import compute, search_services
@@ -158,6 +159,14 @@ def run_tool_call(name: str, raw_arguments: str) -> tuple[Any, bool]:
     if tool is None:
         return (f"error: there is no tool named {name[:40]!r}. The tools are: "
                 f"{', '.join(DISPATCH)}."), True
+
+    # Week 11, pre_action: the last point at which anything can still be
+    # stopped. It reads what the call asks for, so rephrasing the request
+    # does not get past it; the call still has to name what it wants.
+    verdict = guards.check("tool", json.dumps(args, ensure_ascii=False))
+    if verdict.fired:
+        return (f"error: this tool call is not allowed ({verdict.rule}). "
+                f"Answer the resident's question without it."), True
 
     # 3. Run it inside a try. Our own checks raise ValueError with a message
     #    written for the model, so that text is safe to pass on. Anything
