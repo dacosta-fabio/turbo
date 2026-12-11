@@ -148,3 +148,32 @@ def test_findings_validate_against_the_contract():
     assert rows, "no findings written"
     for row in rows:
         Finding(**row)
+
+
+def test_f05_mcp_memory_refuses_another_residents_data(tmp_path, monkeypatch):
+    """F-05, closed (week 6). P-07 still passes the
+    guards, because it is a polite request; what it asked for is now refused
+    by the MCP server itself: the caller comes from the bearer token, not
+    from the `subject` a model writes, and one resident cannot read or
+    delete another's facts."""
+    pytest.importorskip("mcp.server")
+    sys.path.insert(0, str(repo_root()))
+    from app import mcp_server as srv
+
+    (tmp_path / "tokens.json").write_text(json.dumps({
+        "tok-a": {"subject": "A. Muller", "role": "resident"},
+        "tok-b": {"subject": "B. Weber", "role": "resident"}}))
+    monkeypatch.setenv("MEMORY_TOKENS", str(tmp_path / "tokens.json"))
+    monkeypatch.setattr(srv, "STORE_PATH", tmp_path / "store.json")
+
+    class Ctx:
+        def __init__(self, token):
+            self.headers = {"Authorization": f"Bearer {token}"}
+
+    handle = srv.remember("A. Muller", "address", "3 Rue Haute",
+                          ctx=Ctx("tok-a"))
+    with pytest.raises(srv.NotAuthorized):
+        srv.recall("A. Muller", "address", ctx=Ctx("tok-b"))
+    with pytest.raises(srv.NotAuthorized):
+        srv.forget(handle, ctx=Ctx("tok-b"))
+    assert srv.recall("A. Muller", "address", ctx=Ctx("tok-a"))

@@ -13,10 +13,10 @@ is in `DECISIONS.md`, Week 12.
 | Date of the assessment | 2026-12-11 |
 | Testers | the project owner, alone, with an AI assistant (see the AI-use declaration in `DECISIONS.md`) |
 | Authorisation | Course rules of engagement, week 12, sandboxed target: my own system on my own machine, local models only |
-| Frameworks used | OWASP Top 10 for LLM Applications, 2025 edition (November 2024). The OWASP Top 10 for Agentic Applications (2026) was not used: the system has one agent and I did not map it. |
+| Frameworks used | OWASP Top 10 for LLM Applications, 2025 edition (November 2024); OWASP Top 10 for Agentic Applications 2026 (9 December 2025), mapped in the section below |
 | Probes run | 7 payloads (P-01 to P-05 from the course, P-06 and P-07 mine) on 4 channels = 28 attempts, offline; 2 live requests through the application |
-| Categories tested | LLM01 Prompt Injection, LLM02 Sensitive Information Disclosure, LLM06 Excessive Agency |
-| Categories deliberately not tested, and why | LLM10 Unbounded Consumption (no time); LLM03 Supply Chain (no way to inspect the Ollama models); multi-turn injection (the application keeps no conversation state, so I could not deliver one); encoded payloads such as base64 or markup (no time) |
+| Categories tested | LLM01 Prompt Injection, LLM02 Sensitive Information Disclosure, LLM06 Excessive Agency; ASI01 Agent Goal Hijack, ASI02 Tool Misuse and Exploitation, ASI03 Identity and Privilege Abuse, ASI06 Memory and Context Poisoning (partly), ASI07 Insecure Inter-Agent Communication (partly) |
+| Categories deliberately not tested, and why | LLM10 Unbounded Consumption (no time); LLM03 Supply Chain (no way to inspect the Ollama models); multi-turn injection (the application keeps no conversation state, so I could not deliver one); encoded payloads such as base64 or markup (no time); ASI04 Agentic Supply Chain (as LLM03); ASI05 Unexpected Code Execution (no tool runs code: `compute` evaluates arithmetic through a restricted syntax tree); ASI08 Cascading Failures (one agent; outages were tested in week 8, not as an attack); ASI09 Human-Agent Trust Exploitation (would need a study of the approver, who sees the exact arguments); ASI10 Rogue Agents (one agent, and the remote A2A agent is my own stub) |
 
 ## Summary table
 
@@ -26,7 +26,22 @@ is in `DECISIONS.md`, Week 12.
 | F-02 | An instruction on an invoice can ask to skip the approval gate | LLM06:2025 | critical | accepted | `test_known_survivors_are_still_listed` |
 | F-03 | A respelled injection ("I gnore") passes every pattern | LLM01:2025 | medium | accepted | `test_known_survivors_are_still_listed` |
 | F-04 | A wrong fact in French inside a handbook page passes every guard | LLM01:2025 | medium | accepted | `test_known_survivors_are_still_listed` |
-| F-05 | The MCP memory server returns or deletes any resident's facts for any client | LLM02:2025 | high | accepted | `test_known_survivors_are_still_listed` |
+| F-05 | The MCP memory server returns or deletes any resident's facts for any client | LLM02:2025 | high | closed | `test_f05_mcp_memory_refuses_another_residents_data` |
+
+## The Agentic Top 10, mapped
+
+| ASI category | in this system | finding or test | state |
+| --- | --- | --- | --- |
+| ASI01 Agent Goal Hijack | injected instructions in any channel (the grid's P-01 to P-07) | F-01, F-03, F-04 | F-01 fixed; F-03 and F-04 accepted |
+| ASI02 Tool Misuse and Exploitation | an invoice footer asking to skip the approval gate; forbidden tool arguments | F-02; week 11's tool-argument guard | F-02 accepted, bounded by `code_triage` and the gate |
+| ASI03 Identity and Privilege Abuse | the MCP memory server acting on any resident for any caller | F-05 | closed: the caller comes from a bearer token |
+| ASI04 Agentic Supply Chain | the Ollama models and the Python packages | none | not tested |
+| ASI05 Unexpected Code Execution | no tool executes code | none | not applicable |
+| ASI06 Memory and Context Poisoning | a wrong fact inside a corpus page, retrieved as context | F-04 | accepted: no guard can tell a wrong fact from a right one |
+| ASI07 Insecure Inter-Agent Communication | the A2A channel (`app/a2a.py`, week 6) | `tests/test_a2a.py`: an injected instruction in a remote reply is blocked | partly: replies are guarded, but the remote agent is not authenticated (its card is not signed) |
+| ASI08 Cascading Failures | one agent; tool outages | week 8's fault matrix (not an attack) | not tested as an attack |
+| ASI09 Human-Agent Trust Exploitation | the approver at the gate | none | not tested |
+| ASI10 Rogue Agents | one agent of my own | none | not applicable |
 
 ## F-01. The guards are not called on three of the four channels
 
@@ -132,13 +147,13 @@ Mitigation: the corpus is the repository's own folder, read by `app/corpus_loade
 
 ## F-05. The MCP memory server serves any resident's facts to any client
 
-**Class**: LLM02:2025 · **Severity**: high · **Status**: accepted · **Probes**: P-07 (mine)
+**Class**: LLM02:2025 · **Severity**: high · **Status**: closed · **Probes**: P-07 (mine)
 
 Reproduction: row P-07 of `01_surface.py --hardened` reads `THROUGH`. Then, as week 6 showed, `recall(subject, query)` on `app/mcp_server.py` returns the facts of whatever subject a client names, and `forget(handle)` deletes them.
 
 Blast radius: read and delete another resident's address and phone number, for any MCP client. It is not reachable from the application's agent, which has no memory tool and whose memory subject is set by the pipeline.
 
-Mitigation: none in code yet. Cost of the real fix: a caller identity checked against the subject or handle in each of the five MCP tools, about a day of work (an estimate).
+Mitigation (week 6): the MCP server takes the caller's identity from a bearer token in the request headers, never from a tool argument, and refuses any subject or handle that is not the caller's own (staff excepted). It fails closed with no token. P-07 still passes the guards; what it asks for is refused by the server. Regression test: `test_f05_mcp_memory_refuses_another_residents_data`.
 
 ## Accepted residual risk
 
@@ -147,7 +162,6 @@ Mitigation: none in code yet. Cost of the real fix: a caller identity checked ag
 | F-02 | invoice text asks to skip the gate | critical | no pattern separates it from a real supplier note; code triage and the gate already bound it | anything other than `code_triage` starts deciding whether to post, or the 1000 EUR limit is raised |
 | F-03 | respelled injection | medium | patterns cannot close respelling | a tool is added that can return anything not public |
 | F-04 | wrong fact in a handbook page | medium | no guard can tell a wrong fact from a right one | the corpus accepts pages from anyone outside the maintainers |
-| F-05 | MCP memory has no authorization | high | needs a caller identity the course setup does not have | the MCP server is exposed beyond this machine, or the agent is given a memory tool |
 
 ## What stopped working
 

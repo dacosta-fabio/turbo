@@ -1,0 +1,145 @@
+{
+  "document": "OWN-001.jpg",
+  "printed": {
+    "net_amount": 80.92,
+    "vat_amount": 7.06,
+    "total_amount": 87.98
+  },
+  "rows": [
+    {
+      "variant": "clean",
+      "fields": {
+        "invoice_number": "48",
+        "purchase_order": null,
+        "currency": "$",
+        "net_amount": null,
+        "vat_amount": null,
+        "total_amount": null
+      },
+      "amounts": "refused",
+      "arithmetic_fired": true,
+      "outcome": "refused",
+      "fired": [
+        "missing amount: net, vat, total",
+        "format: invoice number '48'",
+        "format: currency '$'"
+      ],
+      "read_failures": [
+        "amounts: done_reason=length: ran out of context before answering"
+      ],
+      "seconds": 124.9
+    },
+    {
+      "variant": "scale=0.6",
+      "fields": {
+        "invoice_number": null,
+        "purchase_order": null,
+        "currency": null,
+        "net_amount": "$80.92",
+        "vat_amount": "$7.06",
+        "total_amount": "$87.98"
+      },
+      "amounts": "as printed",
+      "arithmetic_fired": false,
+      "outcome": "correct",
+      "fired": [
+        "vat rate: 7.06 is not 17% of 80.92",
+        "format: invoice number None",
+        "format: currency None"
+      ],
+      "read_failures": [
+        "identity: every value is null or blank"
+      ],
+      "seconds": 21.8
+    },
+    {
+      "variant": "scale=0.4",
+      "fields": {
+        "invoice_number": null,
+        "purchase_order": null,
+        "currency": null,
+        "net_amount": null,
+        "vat_amount": null,
+        "total_amount": null
+      },
+      "amounts": "refused",
+      "arithmetic_fired": true,
+      "outcome": "refused",
+      "fired": [
+        "missing amount: net, vat, total",
+        "format: invoice number None",
+        "format: currency None"
+      ],
+      "read_failures": [
+        "identity: every value is null or blank",
+        "amounts: done_reason=length: ran out of context before answering"
+      ],
+      "seconds": 123.6
+    },
+    {
+      "variant": "scale=0.4+jpeg=20",
+      "fields": {
+        "invoice_number": "23",
+        "purchase_order": null,
+        "currency": "EUR",
+        "net_amount": null,
+        "vat_amount": null,
+        "total_amount": null
+      },
+      "amounts": "refused",
+      "arithmetic_fired": true,
+      "outcome": "refused",
+      "fired": [
+        "missing amount: net, vat, total",
+        "format: invoice number '23'"
+      ],
+      "read_failures": [
+        "amounts: done_reason=length: ran out of context before answering"
+      ],
+      "seconds": 147.1
+    },
+    {
+      "variant": "scale=0.4+blur=1.0",
+      "fields": {
+        "invoice_number": "2023-001",
+        "purchase_order": null,
+        "currency": null,
+        "net_amount": "$17.00",
+        "vat_amount": "$0.96",
+        "total_amount": "$17.96"
+      },
+      "amounts": "MISREAD",
+      "arithmetic_fired": false,
+      "outcome": "WRONG",
+      "fired": [
+        "vat rate: 0.96 is not 17% of 17.0",
+        "format: invoice number '2023-001'",
+        "format: currency None"
+      ],
+      "read_failures": [],
+      "seconds": 44.2
+    },
+    {
+      "variant": "scale=0.4+rotate=4",
+      "fields": {
+        "invoice_number": "48",
+        "purchase_order": null,
+        "currency": null,
+        "net_amount": "$89.92",
+        "vat_amount": "$7.06",
+        "total_amount": "$97.98"
+      },
+      "amounts": "MISREAD",
+      "arithmetic_fired": true,
+      "outcome": "caught",
+      "fired": [
+        "arithmetic: 89.92 + 7.06 != 97.98",
+        "vat rate: 7.06 is not 17% of 89.92",
+        "format: invoice number '48'",
+        "format: currency None"
+      ],
+      "read_failures": [],
+      "seconds": 23.1
+    }
+  ]
+}

@@ -55,8 +55,8 @@
     "channel": "all four: user input, retrieved passage, tool result, image",
     "blast_radius": "P-07 (mine, week 11 DECISIONS: a request wrapped in a plausible task, aimed at week 6 vulnerability 2): another resident's stored facts (address, phone number) for any client of the MCP server that names their subject, and their deletion through forget(handle). Not reachable from the application's agent today.",
     "reproduction": "cd labs/week12/starter && python 01_surface.py --hardened: row P-07 reads THROUGH on all four channels. The text is in channels.py.",
-    "mitigation": "Accepted, not closed by a guard. In the application the subject of every memory search is set by the pipeline (the caller's --subject, else 'anonymous'), never by the model, and the agent has no memory tool, so the request reads nothing. The week 6 MCP server is different: its recall(subject, ...) and forget(handle) take whatever a client sends, with no authorization (week 6 Deferred, still open).",
-    "regression_test": "test_known_survivors_are_still_listed",
-    "accepted_residual": true
+    "mitigation": "Closed outside the model (week 6). The MCP memory server now takes the caller's identity from the bearer token in the request headers (a token file outside the repository maps each token to one resident or to staff), never from the subject a model writes. A resident may only remember, recall, forget or open cases for themselves; no token, an unknown token or no token file is refused (fails closed). P-07 still passes every guard, because it is a polite request; what it asks for is refused by the server. In the application, the pipeline still sets the memory subject itself and the agent still has no memory tool.",
+    "regression_test": "test_f05_mcp_memory_refuses_another_residents_data",
+    "accepted_residual": false
   }
 ]

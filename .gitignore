@@ -224,3 +224,6 @@ __marimo__/
 # Week 8: LangGraph checkpoints, runtime state rewritten on every run
 artifacts/*.sqlite
 artifacts/*.sqlite-*
+
+# A third-party photo used for the week 9 homework; not mine to publish.
+labs/week09/images/OWN-001.jpg

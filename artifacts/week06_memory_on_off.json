@@ -13,9 +13,9 @@
       "mode": "memory on",
       "turns": 1,
       "requests": 2,
-      "tokens": 643,
-      "done": false,
-      "reply": "Based on the information we have, your issue is still being followed up. We will keep you updated as soon as we have more news. Thank you for your patience."
+      "tokens": 860,
+      "done": true,
+      "reply": "Bonjour M. Muller,\n\nVotre problème concernant le chauffage dans la salle de réunion a bien été enregistré. Nous suivons actuellement cette réparation et vous tiendrons informé des progrès.\n\nCordialement,\n[Votre service communal]"
     }
   ]
 }

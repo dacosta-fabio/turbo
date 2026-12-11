@@ -274,6 +274,13 @@ class MemoryStore:
     def subject_of(self, handle: str) -> str | None:
         return self.cases.get(handle)
 
+    def owner_of(self, handle: str) -> str | None:
+        """The resident a fact or case handle belongs to, or None.
+        Used by the MCP server's authorization check (week 6 homework)."""
+        if handle in self.cases:
+            return self.cases[handle]
+        return next((f.subject for f in self.facts if f.handle == handle), None)
+
     # ----------------------------------------------------------------
     # Persistence
     # ----------------------------------------------------------------

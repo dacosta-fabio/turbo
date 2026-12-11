@@ -12,6 +12,8 @@ can safely re-check.
 from __future__ import annotations
 
 import asyncio
+import hmac
+import json
 import os
 from pathlib import Path
 
@@ -30,6 +32,8 @@ except ImportError as exc:             # noqa: BLE001
     ) from exc
 
 
+from mcp.server.mcpserver import Context
+
 app = MCPServer("memory-desk")
 
 # Creating the server switches the root logger to INFO with a rich handler,
@@ -40,6 +44,66 @@ if __name__ != "__main__":
     import logging
     for _name in ("httpx", "httpx2"):
         logging.getLogger(_name).setLevel(logging.WARNING)
+
+
+# --------------------------------------------------------------------------
+# Authorization (week 6 homework; closes finding F-05).
+# --------------------------------------------------------------------------
+#
+# Before this, any client could read or delete anybody's facts: recall()
+# trusted the `subject` the caller wrote, and forget()/case_subject() trusted
+# whoever held the handle. A random handle is hard to guess, but that is not
+# authorization.
+#
+# Who the caller is now comes from the HTTP request, never from a tool
+# argument: a model can write any `subject` it likes into a call, but it
+# cannot set the Authorization header, which the client application adds.
+# Each bearer token maps to one identity in a token file outside the
+# repository (MEMORY_TOKENS, a JSON object):
+#
+#   {"<token>": {"subject": "A. Muller", "role": "resident"},
+#    "<token>": {"subject": "desk", "role": "staff"}}
+#
+# A resident may only touch their own facts and cases; staff may touch any.
+# No token file, no header, or an unknown token: every call is refused.
+# This fails closed on purpose, because the failure it prevents (another
+# resident's address read or deleted) is worse than a refused call.
+
+class NotAuthorized(Exception):
+    """Raised to the client as a tool error. Says what failed, never whose
+    data exists: an unknown handle and a handle owned by someone else get
+    the same answer, so the error cannot be used to probe the store."""
+
+
+def _tokens() -> dict:
+    path = os.environ.get("MEMORY_TOKENS")
+    if not path or not Path(path).exists():
+        return {}
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def caller(ctx: Context | None) -> dict:
+    """The identity behind this request, from `Authorization: Bearer ...`."""
+    headers = {}
+    try:
+        headers = {k.lower(): v for k, v in (ctx.headers or {}).items()} if ctx else {}
+    except ValueError:                       # no request (called in-process)
+        headers = {}
+    scheme, _, token = headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        raise NotAuthorized("missing bearer token")
+    for known, identity in _tokens().items():
+        if hmac.compare_digest(known.encode(), token.encode()):
+            return identity
+    raise NotAuthorized("unknown token")
+
+
+def authorize(identity: dict, subject: str | None) -> None:
+    """Staff may act on anyone; a resident only on themselves."""
+    if identity.get("role") == "staff":
+        return
+    if subject is None or identity.get("subject") != subject:
+        raise NotAuthorized("not allowed for this resident or handle")
 
 
 # --------------------------------------------------------------------------
@@ -90,7 +154,7 @@ def store() -> MemoryStore:
 
 
 @app.tool()
-def remember(subject: str, kind: str, fact: str) -> str:
+def remember(subject: str, kind: str, fact: str, ctx: Context = None) -> str:
     """Store one fact about a resident and return its fact handle.
 
     subject: the resident's name exactly as used before, e.g. "A. Muller".
@@ -101,11 +165,12 @@ def remember(subject: str, kind: str, fact: str) -> str:
     guesses, or for passwords and ID numbers. If the new fact contradicts
     an older one, store it anyway: both are kept, newest ranked first.
     """
+    authorize(caller(ctx), subject)
     return store().write(subject, kind, fact)
 
 
 @app.tool()
-def recall(subject: str, query: str, k: int = 3) -> list[str]:
+def recall(subject: str, query: str, k: int = 3, ctx: Context = None) -> list[str]:
     """Return at most k remembered facts about ONE resident, best match first.
 
     Only facts about `subject` are ever returned. Each line reads
@@ -115,11 +180,12 @@ def recall(subject: str, query: str, k: int = 3) -> list[str]:
     Keep k small (3 is usually enough): every returned fact costs tokens
     on this and every later turn.
     """
+    authorize(caller(ctx), subject)
     return store().search(subject, query, k)
 
 
 @app.tool()
-def forget(handle: str) -> bool:
+def forget(handle: str, ctx: Context = None) -> bool:
     """Permanently delete one fact by its fact handle ("fact-...").
 
     Returns true if the fact existed and is now deleted, false if there
@@ -127,7 +193,9 @@ def forget(handle: str) -> bool:
     deleted or a fact is wrong. It cannot remove a fact that was already
     shown in this conversation, so do not repeat it afterwards.
     """
-    return store().forget(handle)
+    s = store()
+    authorize(caller(ctx), s.owner_of(handle))
+    return s.forget(handle)
 
 
 # --------------------------------------------------------------------------
@@ -162,25 +230,28 @@ def forget(handle: str) -> bool:
 
 
 @app.tool()
-def open_case(subject: str) -> str:
+def open_case(subject: str, ctx: Context = None) -> str:
     """Open a case for a resident and return its case handle ("case-...").
 
     Revision 2026-07-28 carries no session, so the server does not
     remember which resident you are working on. Keep this handle and pass
     it to `case_subject` on later calls, on any instance, to find out.
     """
+    authorize(caller(ctx), subject)
     return store().open_case(subject)
 
 
 @app.tool()
-def case_subject(handle: str) -> str:
+def case_subject(handle: str, ctx: Context = None) -> str:
     """Return the resident a case handle belongs to.
 
     Pass the "case-..." handle returned by `open_case`. Returns the
     resident's name, or a line starting with "ERROR" if no such case
     exists: do not guess a resident in that case, open a new case instead.
     """
-    subject = store().subject_of(handle)
+    s = store()
+    authorize(caller(ctx), s.owner_of(handle))
+    subject = s.subject_of(handle)
     return subject if subject is not None else f"ERROR: no such case: {handle}"
 
 

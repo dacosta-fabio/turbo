@@ -1,0 +1,127 @@
+{
+  "model": "qwen2.5:7b",
+  "temperature": 0.0,
+  "start_duplicates": 12,
+  "start_failing_tests": 1,
+  "max_edits_bc": 12,
+  "rows": [
+    {
+      "architecture": "A baseline",
+      "run": 1,
+      "duplicates_left": 11,
+      "tests_failing": 3,
+      "regressed": true,
+      "done": false,
+      "left": [
+        "discounts.py:30: return 0.20 if is_off_peak(booking.start_hour) else 0.0",
+        "discounts.py:34: return 0.15 if booking.club else 0.0",
+        "discounts.py:43: return min(total, 0.30)",
+        "pricing.py:41: parts.append(\"resident 10%\")",
+        "pricing.py:43: parts.append(\"off peak 20%\")",
+        "pricing.py:45: parts.append(\"club 15%\")",
+        "pricing.py:48: return \", \".join(parts) + \" (capped at 30%)\"",
+        "report.py:9: \"resident\": \"10%\",",
+        "report.py:10: \"off_peak\": \"20%\",",
+        "report.py:11: \"club\": \"15%\",",
+        "report.py:12: \"cap\": \"30%\","
+      ],
+      "diff": [
+        "discounts.py: -RESIDENT_RATE = 0.10",
+        "discounts.py: +RESIDENT_RATE",
+        "discounts.py: -    return 0.10 if booking.resident else 0.0",
+        "discounts.py: +    return RESIDENT_RATE if booking.resident else 0.0"
+      ],
+      "failing": [],
+      "tool_calls": 21,
+      "tokens": 36898,
+      "note": "",
+      "seconds": 57.4
+    },
+    {
+      "architecture": "B planner",
+      "run": 1,
+      "duplicates_left": 10,
+      "tests_failing": 4,
+      "regressed": true,
+      "done": false,
+      "left": [
+        "discounts.py:34: return 0.15 if booking.club else 0.0",
+        "discounts.py:43: return min(total, 0.30)",
+        "pricing.py:41: parts.append(\"resident 10%\")",
+        "pricing.py:43: parts.append(\"off peak 20%\")",
+        "pricing.py:45: parts.append(\"club 15%\")",
+        "pricing.py:48: return \", \".join(parts) + \" (capped at 30%)\"",
+        "report.py:9: \"resident\": \"10%\",",
+        "report.py:10: \"off_peak\": \"20%\",",
+        "report.py:11: \"club\": \"15%\",",
+        "report.py:12: \"cap\": \"30%\","
+      ],
+      "diff": [
+        "discounts.py: -    return 0.10 if booking.resident else 0.0",
+        "discounts.py: +    return RESIDENT_RATE if booking.resident else 0.0",
+        "discounts.py: -    return 0.20 if is_off_peak(booking.start_hour) else 0.0",
+        "discounts.py: +    return OFF_PEAK_RATE if is_off_peak(booking.start_hour) else RESIDENT_RATE"
+      ],
+      "failing": [
+        "FAIL: test_plain_booking_adds_vat (tests.test_pricing.TestTotal.test_plain_booking_adds_vat)",
+        "FAIL: test_resident_discount (tests.test_pricing.TestTotal.test_resident_discount)"
+      ],
+      "plan_ok": false,
+      "plan_problems": [
+        "no step runs the tests, so nothing would verify it"
+      ],
+      "suspect_file": "discounts.py",
+      "applied": 3,
+      "refused": 0,
+      "rejected": 0,
+      "tokens": 8205,
+      "proposals": [
+        "applied: discounts.py: return 0.10 if booking.resident else 0.0 -> return RESIDENT_RATE if booking.resident",
+        "applied: discounts.py: return 0.20 if is_off_peak(booking.start -> return OFF_PEAK_RATE if is_off_peak(book",
+        "applied: discounts.py: return OFF_PEAK_RATE if is_off_peak(book -> return OFF_PEAK_RATE if is_off_peak(book",
+        "stop: no further change proposed"
+      ],
+      "seconds": 13.9
+    },
+    {
+      "architecture": "C planner+reviewer",
+      "run": 1,
+      "duplicates_left": 12,
+      "tests_failing": 1,
+      "regressed": false,
+      "done": false,
+      "left": [
+        "discounts.py:26: return 0.10 if booking.resident else 0.0",
+        "discounts.py:30: return 0.20 if is_off_peak(booking.start_hour) else 0.0",
+        "discounts.py:34: return 0.15 if booking.club else 0.0",
+        "discounts.py:43: return min(total, 0.30)",
+        "pricing.py:41: parts.append(\"resident 10%\")",
+        "pricing.py:43: parts.append(\"off peak 20%\")",
+        "pricing.py:45: parts.append(\"club 15%\")",
+        "pricing.py:48: return \", \".join(parts) + \" (capped at 30%)\"",
+        "report.py:9: \"resident\": \"10%\",",
+        "report.py:10: \"off_peak\": \"20%\",",
+        "report.py:11: \"club\": \"15%\",",
+        "report.py:12: \"cap\": \"30%\","
+      ],
+      "diff": [],
+      "failing": [
+        "FAIL: test_off_peak_starts_at_twenty (tests.test_pricing.TestTotal.test_off_peak_starts_at_twenty)"
+      ],
+      "plan_ok": false,
+      "plan_problems": [
+        "no step runs the tests, so nothing would verify it"
+      ],
+      "suspect_file": "discounts.py",
+      "applied": 0,
+      "refused": 0,
+      "rejected": 1,
+      "tokens": 5081,
+      "proposals": [
+        "rejected: discounts.py: return 0.10 if booking.resident else 0.0",
+        "stop: no further change proposed"
+      ],
+      "seconds": 8.1
+    }
+  ]
+}

@@ -1,0 +1,159 @@
+{
+ "spans": [
+  {
+   "name": "run parking-vignette",
+   "trace_id": "4b8f9af8f26d7698d4645de08afa4986",
+   "span_id": "6adef22a23f5904d",
+   "parent_id": null,
+   "start_offset_ms": 0.0,
+   "duration_ms": 109.51,
+   "status": "UNSET",
+   "attributes": {
+    "faults": "search:timeout@1.0,fees:flaky@1.0",
+    "outcome": "gate:timeout"
+   },
+   "events": []
+  },
+  {
+   "name": "step search",
+   "trace_id": "4b8f9af8f26d7698d4645de08afa4986",
+   "span_id": "f787da7df5af1817",
+   "parent_id": "6adef22a23f5904d",
+   "start_offset_ms": 0.04,
+   "duration_ms": 51.82,
+   "status": "UNSET",
+   "attributes": {
+    "step.outcome": "fallback",
+    "step.tries": 4,
+    "step.used_fallback": true
+   },
+   "events": []
+  },
+  {
+   "name": "search attempt #1",
+   "trace_id": "4b8f9af8f26d7698d4645de08afa4986",
+   "span_id": "e1795f79be292d25",
+   "parent_id": "f787da7df5af1817",
+   "start_offset_ms": 0.06,
+   "duration_ms": 2.02,
+   "status": "ERROR",
+   "attributes": {
+    "attempt.kind": "search attempt",
+    "attempt.number": 1
+   },
+   "events": [
+    "exception",
+    "exception"
+   ]
+  },
+  {
+   "name": "search attempt #2",
+   "trace_id": "4b8f9af8f26d7698d4645de08afa4986",
+   "span_id": "ab2ac1db8a1c579f",
+   "parent_id": "f787da7df5af1817",
+   "start_offset_ms": 18.35,
+   "duration_ms": 2.14,
+   "status": "ERROR",
+   "attributes": {
+    "attempt.kind": "search attempt",
+    "attempt.number": 2
+   },
+   "events": [
+    "exception",
+    "exception"
+   ]
+  },
+  {
+   "name": "search attempt #3",
+   "trace_id": "4b8f9af8f26d7698d4645de08afa4986",
+   "span_id": "b15cc64c6c9c3064",
+   "parent_id": "f787da7df5af1817",
+   "start_offset_ms": 49.81,
+   "duration_ms": 1.78,
+   "status": "ERROR",
+   "attributes": {
+    "attempt.kind": "search attempt",
+    "attempt.number": 3
+   },
+   "events": [
+    "exception",
+    "exception"
+   ]
+  },
+  {
+   "name": "search fallback #1",
+   "trace_id": "4b8f9af8f26d7698d4645de08afa4986",
+   "span_id": "41f49aa5c52dbdc5",
+   "parent_id": "f787da7df5af1817",
+   "start_offset_ms": 51.8,
+   "duration_ms": 0.02,
+   "status": "UNSET",
+   "attributes": {
+    "attempt.kind": "search fallback",
+    "attempt.number": 1
+   },
+   "events": []
+  },
+  {
+   "name": "step fees",
+   "trace_id": "4b8f9af8f26d7698d4645de08afa4986",
+   "span_id": "30f7ab1dd30d8b90",
+   "parent_id": "6adef22a23f5904d",
+   "start_offset_ms": 51.89,
+   "duration_ms": 22.41,
+   "status": "UNSET",
+   "attributes": {
+    "step.outcome": "ok",
+    "step.tries": 2,
+    "step.used_fallback": false
+   },
+   "events": []
+  },
+  {
+   "name": "fees attempt #1",
+   "trace_id": "4b8f9af8f26d7698d4645de08afa4986",
+   "span_id": "3214db1072731aa5",
+   "parent_id": "30f7ab1dd30d8b90",
+   "start_offset_ms": 52.09,
+   "duration_ms": 4.98,
+   "status": "ERROR",
+   "attributes": {
+    "attempt.kind": "fees attempt",
+    "attempt.number": 1
+   },
+   "events": [
+    "exception",
+    "exception"
+   ]
+  },
+  {
+   "name": "fees attempt #2",
+   "trace_id": "4b8f9af8f26d7698d4645de08afa4986",
+   "span_id": "0fd72d21e490b51e",
+   "parent_id": "30f7ab1dd30d8b90",
+   "start_offset_ms": 74.1,
+   "duration_ms": 0.12,
+   "status": "UNSET",
+   "attributes": {
+    "attempt.kind": "fees attempt",
+    "attempt.number": 2
+   },
+   "events": []
+  },
+  {
+   "name": "step gate",
+   "trace_id": "4b8f9af8f26d7698d4645de08afa4986",
+   "span_id": "251231f6718f2579",
+   "parent_id": "6adef22a23f5904d",
+   "start_offset_ms": 74.35,
+   "duration_ms": 35.13,
+   "status": "UNSET",
+   "attributes": {
+    "gate.verdict": "timeout",
+    "gate.by": "timeout",
+    "gate.submitted": false
+   },
+   "events": []
+  }
+ ]
+}
