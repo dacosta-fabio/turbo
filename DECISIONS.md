@@ -587,6 +587,109 @@ Dense alone changed nothing, because the model swapped the tool's arguments (see
 - A similarity floor for refusing Q12 is suggested by one pair of numbers, not built or measured.
 - The memory experiment is one deterministic run per row; the argument swap was seen three times in a row, which is consistency at temperature 0, not a rate.
 
+## Week 8
+
+**Run conditions.** fault seed: 42, every fault at rate 1.0 on both tools | hardened policy: attempts 3, base delay 0.02 s, full jitter, max elapsed 3.0 s, degrade | graph policies: attempts 3, base delay 0.05 s, max elapsed 3.0 s | LangGraph 1.3.2, langgraph-checkpoint-sqlite 3.2.0, SqliteSaver | no model in blocks 1 and 2 (offline tools) | date: 2026-12-11.
+
+### 0. Assembling the application (before the check-in)
+
+`app/` from `app_skeleton.zip` (skeleton 2026-10), the new `pyproject.toml` (installs `project` and `app`), and `corpus/` at the root. Each week was carried from my own `labs/weekNN/starter/`, never from a `solution/` folder, and checked with the brief's command after each one:
+
+| stage | week | what went in | check, 2026-12-11 |
+| --- | --- | --- | --- |
+| extract | 2 | `extractor.py`, relative imports none, `SYSTEM = SYSTEM_FEW_SHOT` (the example block pasted in, so the app does not import the lab) | `--route request "The badge reader..."` → a record, then the gate |
+| route | 3 | `routes.py`, `router.py` | "My bin was not collected." → routed `status` on its own |
+| agent | 4 | `agent.py`, `tools.py`, `handbook.py`, `persist=False` on the inner trace | `--route info "Which form..."` → "Form R-12" on qwen2.5:7b |
+| plan | 5 | written: `make_plan`, `validate_plan`, a deliberate no-review | same command, plan step and answer |
+| memory, mcp | 6 + 7 | `memory.py`, `mcp_server.py`, `chunking.py`, `corpus_loader.py`, `retrieval.py` | `--subject "A. Muller" "When is my bin collected?"` → `memory.search ... hits 3`; `python -m app.mcp_server` starts |
+| retry, gate | 8 | `retry.py`, `faults.py`; `graph.py` written | see entry 6 |
+| vision, checks | 9 | still stubs | week 9 has not happened |
+
+Choices the integration forced, each against an earlier entry:
+
+- **Router kept.** Week 3 entry 6 said I would not ship the router on that evidence. The application needs it anyway: the pipeline's dispatch (log a request, answer a question, reply as a specialist) needs a route, and the monolith produces none. So it is kept for a structural reason, not because it measured better, and the reply-quality comparison week 3 asked for is still open.
+- **Planner in, reviewer out.** Week 5 entry 6: ship the planner, not the reviewer (it caught nothing, about 709 extra tokens a run). `review` returns None ("not reviewed") with its stub marker removed, which the skeleton allows for a pass-through that is chosen. The planner's plan is validated but not yet passed to the agent loop (the pipeline gives the agent the question only), so today it is a gate on the question, not a guide for the agent. Open.
+- **The planner prompt cannot mention the tools.** Measured on qwen2.5:7b, three help-desk questions each: naming `search_services` in the system prompt failed the schema 0/4 ("Exceeded maximum output retries"), "the assistant can only search the handbook and calculate" 1/3, "make one step a search of the handbook" 0/3, the week 5 style prompt with no tools named 3/3. So the prompt stays bare and `validate_plan` checks in code what the prompt cannot say: a step that consults the handbook, no step needing an action the agent does not have (contact, phone, visit, email: the first valid plan had "Contact the waste collection service"), no unknown tool name, 1 to 5 steps. I lowered the minimum from week 5's 2 to 1 after a correct one-step plan ("Search the commune handbook for the recycling centre's...") was refused; that limit was changed after seeing the case, which I note rather than hide.
+- **Memory: facts first, then the corpus.** `search` returns the resident's own facts (dense, week 7) first, then fills up to k from the week 7 corpus (dense, 600/80). A fact about the person outranks a handbook passage. The corpus index is built once per process.
+- **Two fixes the copy needed.** `mcp_server.py` found the repository by counting folders up from its own file, wrong once it moved into `app/`; it now uses `repo_root()`. Importing it switched the HTTP client's logging to INFO, so every model call printed a line; quieted when imported, left on when run as the server.
+- **The skeleton's own tests were left out.** `app_skeleton/tests/test_app.py` asserts that every stage is a stub, so it cannot pass in a repository where anything is built (4 failures, and real model calls). One of them flagged the word "solution" in `tools.py`: that is the first line of the week 4 starter file as the course shipped it ("Week 4 reference solution: the two tools..."), not a copy from a `solution/` folder.
+
+**For the check-in.** In: weeks 2 to 8 as listed. Out: vision and checks (week 9), a reviewer (by decision). Still open: the planner's plan does not reach the agent; the router's reply quality was never compared with the monolith; memory's corpus index is rebuilt per process (about 1.5 s on the first search); nothing bounds how long a whole request may take, only each step. What stops this running many times with nobody present: after week 8, nothing I know of; the batch run in entry 6 finished 58 cases unattended with exit 0. What limits it: the planner refuses 23% of answer-route requests (5 of those 7 would otherwise have been wrong answers, entry 6), and no retry has yet fired against the real model.
+
+### 1. Which errors are retryable
+
+Retryable: `ToolTimeout`, `RateLimited` (after a wait, which the backoff gives), `ServerError`. In the application also the OpenAI client's `APITimeoutError`, `APIConnectionError`, `RateLimitError` and `InternalServerError`, matched by name, because there the step calls a real model and its transient failures are not the lab's exceptions.
+
+Deliberately NOT retryable: `ContractDrift`, because the call succeeded: the response was valid and a field had been renamed, so a retry returns the same wrong shape again, burns the time budget, and ends reporting a failure that was never transient. Also not retried: anything else (a bug in my code, a bad argument), and in the application an `AuthenticationError`, since retrying a 401 turns a broken credential into a slow broken credential.
+
+### 2. The fault matrix
+
+| | correct | WRONG | degraded | failed |
+| --- | --- | --- | --- | --- |
+| baseline | 1 | 0 | 2 | 5 |
+| hardened | 2 | 0 | 5 | 1 |
+
+What hardening actually bought: five outright failures became one. Correct went up by one only (the flaky fault, which recovers on its second try). Timeout, rate limit and server error: search retried three times and then used the cached fallback; fees, which has no fallback, degraded after three tries, and the draft says the fee is missing. Drift was tried once and never retried. The one failure left is `empty`, by decision (entry 3).
+
+Two baseline rows are worse than they look: under `malformed` the baseline counted "<html>502 Bad Gateway</html>" as a search passage, and under `drift` the fee just vanished. WRONG is 0 in both rows because no fault in this matrix returns a plausible wrong number, so the matrix cannot show what validation prevents; a fault that returned `fee_eur: 6.0` would.
+
+### 3. The empty result
+
+An empty result is not an error. My pipeline treats it as "the handbook does not cover this": no retry and no fallback (the fallback reads the same handbook), and the answer is degraded with "Not included: handbook passage (nothing found)" in the text the resident reads, because treating it as a success is how a pipeline answers a question from nothing. An empty fee lookup fails the fee contract and is reported as a missing fee.
+
+### 4. The gate
+
+Gated step: `submit`, the only step whose effect leaves the system and cannot be undone (a case filed in the commune's name; in the application, `submit_case` after extraction). The others are not gated because they only read or compose text, and the draft they produce is what the approver reads at the gate anyway; three more prompts per case would train the approver to click through.
+
+An unanswered approval after the timeout: `timeout`, which submits nothing (24 h in `02_gate.py expire`, immediately when unattended in the application). That protects the resident from a case filed on a misread record and the commune from acting on something no person looked at. The cost: a correct request waits for a person, and the run is reported as `blocked`, not lost.
+
+The approval payload carries the action, the case id, the exact arguments (never a summary a model wrote), the evidence, and whether the run was degraded and what is missing. It deliberately does not carry the model's reasoning or its own account of the case: the model whose judgment is being checked would be writing the account of it.
+
+The edit path: `resume edit` changed the fee from 60.0 to 55.0 and still submitted, keeping the rest of the work. Reject submitted nothing. All three were resumed from a second process after the first exited (`02_gate.py start`, then `resume ...`).
+
+### 5. The duplicate the state does not show
+
+I put a file append above the interrupt in a scratch copy of the gate. After `start` and `resume approve` in two processes, the file had 2 lines; the recorded state listed the write once. `interrupt_smoke_test.py` shows the same with a print.
+
+What that means for anything my gated node does before it asks: it must only read. The first execution never returns (the interrupt raises to persist the pause), so its return value is discarded and its effect on the outside world is not; the run looks clean while the case file exists twice. In `app/graph.py` the submission is written below the interrupt, after the verdict.
+
+### 6. Wired into the application
+
+`retry.py` and `faults.py` copied into `app/`; one `StepPolicy` per step in `app/pipeline.py`: memory search 3 tries in 3 s then degrade; the agent loop 2 tries, 1 s base delay, 60 s, then degrade to "telephone the help desk"; and, added because the skeleton called them bare, the router's classify, the extractor and the specialist reply, 2 tries in 30 s, each degrading its own way (no decision → the router's safe default; no record → nothing logged; no reply → the phone line). `app/graph.py` is week 8's `submit` node with its interrupt in a graph of its own, checkpointed to `artifacts/approvals.sqlite`; the submission is one line in `artifacts/submitted_cases.jsonl`, written below the interrupt. Unattended, or with no terminal, it resumes itself with the timeout verdict, through the graph, so the decision is recorded.
+
+`python -m app.run --route request "The badge reader at the town hall is broken."` (no terminal): extractor record, gate answered `timeout (timeout)`, outcome `blocked`, nothing submitted. `tests/test_week08_app.py` resumes the gate programmatically: unattended → timeout and nothing submitted; approve → exactly one submission; edit → one field changed, the rest kept; drift called once; a 500 retried three times then the fallback; a 401 not retryable.
+
+**The unattended batch** (`python -m app.run --batch`, own gold set, 58 cases, once, qwen3:4b-instruct for routing/extraction/specialists and qwen2.5:7b for the planner and agent, 2026-12-11):
+
+| run | ok | blocked | refused | error | exit | time |
+| --- | --- | --- | --- | --- | --- | --- |
+| first | 35 | 16 | 5 | 2 | 1 | 4 min 30 s |
+| after the fix | 35 | 16 | 7 | 0 | 0 | 4 min 39 s |
+
+It finished without waiting for anyone both times. All 16 cases routed `request` reached the gate and were answered `timeout`, so nothing was submitted. The first run's two errors (Q-10, T-08) were the planner's "Exceeded maximum output retries" escaping `make_plan` and ending the whole request. `make_plan` now returns an empty plan on that exception, the validator refuses it, and the request ends "could not plan, telephone the help desk" (refused) instead of error. No step needed a retry in either run (every recorded `tries` was 1), so the batch shows the policies are in place, not that they fire on a real model.
+
+The finding: **the planner stops 7 of the 30 answer-route requests (23%)** before the agent runs (Q-09, Q-10, T-01, T-04, T-06, T-08, Q09): two because it never produced a valid Plan, five because its plan had no step that searches the handbook. **Measured: what the planner's refusals were worth** (same day, the 7 refused cases forced to route `info`, unattended, qwen2.5:7b). I tried both fixes: (a) fall through, the plan is still made but a refused plan no longer stops the request, and (b) no planner at all. Their answers were identical, word for word, because the pipeline never passes the plan to the agent loop; (b) was 1 to 9 s faster per request. Scored against the gold strings (T-cases) and against the handbook and corpus (the others):
+
+| case | what it asks | answer once let through | verdict |
+| --- | --- | --- | --- |
+| T-01 | yearly cost, 240 l bin | 8.50 x 26 + 24.00 = 245 | correct |
+| Q09 | birth certificate copy fee | 5 euros | correct |
+| Q-09 | residence certificate online? | "cannot be done entirely online" (handbook: entirely online) | WRONG |
+| Q-10 | form for new bank details | "the handbook does not cover it" (handbook: Form R-12) | WRONG |
+| T-04 | documents for moving within the commune | "no special documents" (gold: Personalausweis) | WRONG |
+| T-06 | permit fee, 40 m2 extension | 250 euros (gold: 150, the minimum) | WRONG |
+| T-08 | translate one sentence | "Der Büroschließen am Samstag Nachmittag." | WRONG |
+
+So the 7 refusals were 2 lost right answers and 5 prevented wrong ones. Either fix turns 7 honest "telephone the help desk" replies into 5 confidently wrong answers, and week 8's rule is that WRONG is the column that matters. **Decision: keep the planner and keep refusing**, and apply neither fix.
+
+Said plainly, this is a filter that works by accident. Its reasons have nothing to do with the answer: T-08 was refused for "no step searches the handbook", which is the wrong rule for a translation, and the agent got it wrong anyway. It seems the questions the planner fails to plan are also the ones the agent fails to answer (multilingual, a data trap, a translation), but that is 7 cases, not a measured correlation. The real control belongs downstream: a check on the answer itself (weeks 10 and 11), after which the planner can be judged on its own and probably dropped for its 1 to 9 s per request.
+
+### Deferred
+
+- OpenTelemetry spans (homework): not done. The trace records each step's tries and outcome, which shows retries and the gate, but not as OTel spans.
+- The plan does not yet reach the agent loop (entry 0). The planner is kept as a refusing filter on measured grounds (entry 6), but it works by accident; an answer check in weeks 10 and 11 should replace it.
+- A fault that returns a plausible wrong number, so the WRONG column can actually move.
+
 ## AI-use declaration
 
 Assistant used: Claude (Anthropic), through the Claude desktop app.
@@ -598,4 +701,5 @@ Assistant used: Claude (Anthropic), through the Claude desktop app.
 - Week 5: it wrote TODO 1 to 3 and 5 in `labs/week05/starter/agents.py` (the `Plan` and `Fix` schemas, `validate_plan`, the repair-once step in `propose`, and the reviewer's instructions). It also added shared model settings (temperature 0, max_tokens 1024, a 120 s timeout) after a live run hung on one request, and made `run_planned` in `01_compare.py` count a planner or fixer exception as a failed run instead of crashing. It ran the scratch experiments behind entry 1, ran the live comparison on my machine, and wrote the Week 5 entries from that output.
 - Week 6: it installed `mcp==2.0.0rc1` and wrote TODO 1 to 7 in `labs/week06/starter/` (`memory.py`: write with random handles, keep-both conflicts and 90-day retention, subject-scoped keyword search, forget; `mcp_server.py`: the five tools; `01_mcp_client.py`; `02_stateless.py`: the self-describing request and the three checks). It also wrote `04_memory_on_off.py` for entry 4, ran every script and a 400-fact measurement on my machine, and wrote the Week 6 entries from that output.
 - Week 7: it rebuilt the venv on Python 3.14 (chromadb has no 3.15 build) and wrote TODO 1 to 5 in `labs/week07/starter/` (`chunking.py`: the chunker; `metrics.py`: rank of the first gold chunk and section-level recall@k; `retrieval.py`: batched embedding, the Chroma index and keyword search; the written answers in `01_retrieve.py`; the corrected Q02 note in `goldset.py`). It ran the live table, the chunk sweep and the probes, replaced the scoring inside `MemoryStore.search` with dense retrieval, found the swapped tool arguments in week 6's experiment and renamed the tool's parameters in `04_memory_on_off.py`, and drafted the week 7 section and the week 6 correction above.
+- Week 8: it assembled `app/` from the skeleton (copied my weeks 2 to 7 files with relative imports, wrote `app/agents.py` and `app/graph.py`, made `memory.search` facts-first plus the corpus, fixed the MCP server's path and logging, added policies around the bare model calls in `pipeline.py`), installed LangGraph, wrote TODO 1 to 7 in `labs/week08/starter/` (`retry.py`: `is_retryable` and the ladder; `graph.py`: the validators, `gather`, `price`, `draft`; the written answers in `01_survive.py` and `02_gate.py`; the `expire` timeout mode), ran the fault matrix, the gate in two processes, the duplicate-write proof and the batch, wrote `tests/test_week08_app.py`, and drafted the week 8 section above.
 - Update this list each week with what the assistant was used for. The individual report is written by me alone, without an assistant.

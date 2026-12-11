@@ -225,3 +225,8 @@ CLAUDE.md
 # My own study notes, written by the assistant, never submitted
 STUDY_NOTES.md
 Course_Guide_Weeks_1-6.pdf
+
+# Week 8: LangGraph checkpoints, runtime state rewritten on every run
+artifacts/*.sqlite
+artifacts/*.sqlite-*
+TODO.md
