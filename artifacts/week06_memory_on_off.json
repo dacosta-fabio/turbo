@@ -1,0 +1,21 @@
+{
+  "model": "qwen2.5:7b",
+  "rows": [
+    {
+      "mode": "memory off",
+      "turns": 2,
+      "requests": 2,
+      "tokens": 461,
+      "done": true,
+      "reply": "Bonjour Mme Muller,\n\nJe vous remercie pour votre message. Nous suivons toujours la réparation de votre chauffage dans la salle de réunion. Je vous tiendrai informée dès que nous aurons des mises à jour.\n\nSi vous avez d'autres questions, n'hésitez pas à me contacter.\n\nCordialement,\n[Votre Nom]"
+    },
+    {
+      "mode": "memory on",
+      "turns": 1,
+      "requests": 2,
+      "tokens": 643,
+      "done": false,
+      "reply": "Based on the information we have, your issue is still being followed up. We will keep you updated as soon as we have more news. Thank you for your patience."
+    }
+  ]
+}

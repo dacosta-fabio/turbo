@@ -1,0 +1,14 @@
+{
+  "facts": [
+    {
+      "subject": "A. Muller",
+      "kind": "open_issue",
+      "text": "reported a broken heater in the meeting room",
+      "handle": "fact-7ccd2619f8534ba2",
+      "written_at": "2026-12-11T00:25:45Z"
+    }
+  ],
+  "cases": {
+    "case-687a55f5f375": "A. Muller"
+  }
+}

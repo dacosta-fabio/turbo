@@ -420,6 +420,78 @@ A second one, already in the repository: `discount_summary` in `pricing.py` (lin
 - Task B, the refactoring, not attempted.
 - The two "if you finish early" experiments (a test-deleting patch handed to the reviewer, and the fixer told the constant is suspect) not run.
 
+## Week 6
+
+**Run conditions.** MCP SDK version: `mcp==2.0.0rc1` (installed with `--pre`) | specification revision: 2026-07-28 | model: qwen2.5:7b (LARGE), temperature 0.0, for entry 4 only | Pydantic AI 2.80.0 | served locally (Ollama) | date: 2026-12-11
+
+### 1. The handle
+
+Format I chose: `fact-` followed by 16 random hex characters from Python's `secrets` module (64 bits), for example `fact-7ccd2619f8534ba2`. Cases keep the starter's `case-` plus 12 random hex characters.
+
+A guessable handle would expose two things. A sequential `fact-0007` tells anyone who sees it that the store holds at least seven facts, and it lets them try `fact-0006`, which is somebody else's fact. Since `forget(handle)` takes nothing but the handle, a guessable handle would also let them delete other residents' facts. A random handle closes the guessing, not the access: whoever holds a real handle can still use it, which is the authorization check left as homework (and what week 12 attacks).
+
+### 2. Conflict and retention
+
+- A write that contradicts an older fact: **keep both**, because overwriting loses what changed and when. The store is append-only; `search` prints each fact with its date and, between equally good matches, lists the newer one first. Checked: after "lives at rue des Jardins 4" and then "moved to rue du Fort 12", a search for the address returns the move first, and with k=1 only the move.
+- How long a record lives: **90 days** (`RETENTION_DAYS`). Expired facts are never returned by `search` and are hard-deleted on the next write. That is long enough for a help-desk case to be opened, chased and closed, and short enough that the store does not become a permanent file on every resident who ever wrote in. A real service would set this with its data-protection officer.
+
+### 3. What k costs
+
+k = 3. Tokens added per call: about 72. One returned line ("[date] kind: fact (handle)") is about 96 characters, roughly 24 tokens, measured on 2026-12-11. Those tokens stay in the conversation on every later turn, so k is paid again on each turn that follows.
+
+At four hundred facts in the store (measured with 400 synthetic facts over 40 residents), this design still answers a recall in under 1 ms and costs the same ~72 tokens, because k caps what reaches the model and the subject filter runs first. What grows is the file: every write rewrites the whole JSON file (87 KB at 400 facts), and every call loads all of it. Two instances writing at the same moment both read the old file and the last one to save wins, silently losing the other's fact. The design is fine for one desk and a few hundred facts; past that it needs a real database with row-level writes.
+
+### 4. Memory off against memory on
+
+qwen2.5:7b, 2026-12-11, `labs/week06/starter/04_memory_on_off.py` (written for this entry), one returning resident ("any news on the problem I reported last week?"), temperature 0, one run each. "Done" means the reply mentions the heater and is in French.
+
+| | tokens | turns to finish | model requests | done |
+| --- | --- | --- | --- | --- |
+| memory off | 461 | 2 | 2 | yes |
+| memory on | 643 | 1 | 2 | no |
+
+Memory on cost more tokens (+182, the tool schema and the tool round trip) and saved the resident a turn, but **it did not finish the task**. The model called `recall("A. Muller", "problem reported last week", 3)`. Keyword search matched "reported" and returned the heater fact. It did not return "prefers French", because the query shares no word with it. The model then answered in English and did not mention the heater either. With memory off, the resident simply told the agent both things in their second turn, at the cost of that turn.
+
+So the store worked and the retrieval did not: keyword overlap only finds facts that share a word with whatever the model decided to ask. This is the case for week 7's embeddings. It is also a case for the agent asking for the resident's profile facts (like language) on every call regardless of the query. One deterministic run is one observation, not a rate.
+
+### 5. The protocol, at the wire
+
+`02_stateless.py`, 2026-12-11, the identical raw `tools/list` request (JSON-RPC 2.0, with `protocolVersion`, `clientInfo` and `clientCapabilities` in `_meta`) sent to the same server in both modes:
+
+| server mode | status | Mcp-Session-Id | answered |
+| --- | --- | --- | --- |
+| stateless_http=True | 200 | none | yes |
+| stateless_http=False | 400 | present (a new id per request) | no |
+
+The error the session-mode server returned, quoted exactly:
+
+`{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Bad Request: Missing session ID"}}`
+
+All three checks pass, and the third one (the same bytes refused in session mode) is the one that would fail if statelessness were switched off.
+
+Why the two-server handle demonstration does not prove this on its own: in `01_mcp_client.py` a case opened on :8000 resolves on :8001, but that would work under the old session protocol too. Each call opens its own connection, and the case lives in a file both instances read. It shows that a file is a file. Only sending identical bytes to both modes shows what the protocol carries: in session mode the server refuses a request that does not carry a session it created; in stateless mode the request carries everything itself.
+
+What the server would have had to hold without the handle: which resident each conversation is about, keyed by the connection or session. With a second instance behind a load balancer, that needs sticky sessions (every request from a client pinned to the instance that holds its state) or a shared session store. With the handle, the state is an argument in the request and any instance can answer.
+
+### 6. What forget does not reach
+
+`forget(handle)` deletes the fact from the store and rewrites the file without it. It does not reach:
+
+- anything already copied into a running conversation's messages: a fact that `recall` returned is in the model's context and can be repeated after it is deleted;
+- traces that logged a recall result, and copies or backups of `memory_store.json`.
+
+For a resident who asks for something to be deleted, that means the honest answer is "deleted from our memory store", not "deleted everywhere". A real deletion request also has to end or reset any open conversation that saw the fact, and has to cover the trace and backup retention, which `forget` alone does not.
+
+### Block 3, A2A (observed, not built)
+
+Ran `03_a2a.py` on 2026-12-11. The client reads the card's `skills` list. Question 2 (summarize) was never sent, because the card declares no `summarize` skill, so the client decided locally without a round trip. A delegated task ends in `completed` with the answer as an artifact part. On `failed` the client falls back to the local glossary and marks the answer degraded. On a timeout it keeps the task id (`task-4`), because the remote work may still be running and an abandoned id can never be chased or cancelled. An artifact with no text part is reported as a mismatch rather than stringified, so a resident is never shown a raw dict.
+
+### Deferred
+
+- The A2A channel built myself from the marked sections (homework).
+- The authorization check on handles (homework): today anyone holding a handle can read a case or forget a fact.
+- The two-writers race from entry 3 is named, not fixed.
+
 ## AI-use declaration
 
 Assistant used: Claude (Anthropic), through the Claude desktop app.
@@ -429,4 +501,5 @@ Assistant used: Claude (Anthropic), through the Claude desktop app.
 - Week 3: it wrote the route definitions (TODO 1 in `routes.py`), the classifying call (TODO 2, `classify` in `router.py`), the policy layer (TODO 3, `apply_policy`, with `SAFE_DEFAULT`) and a scratch script `print_confidences.py` for choosing the confidence floor, the monolith control prompt and the request, status and other specialist prompts (TODO 4), the route scorer (TODO 5), the growth of the gold set (TODO 6), both stretch variants (TODO 8), and the parts of the Week 3 entries that do not depend on my live numbers. The floor value itself is chosen by me from my own run.
 - Week 4: it wrote the code for TODO 1 to 8 in `labs/week04/starter/` (`agent.py`: schema envelope, the loop, the three caps and the tool executor; `scoring.py`: the scorer and the finding counts, plus one extra counter for tasks that needed a tool and made no call; `01_run.py`: the `--no-tools` baseline; `02_defend.py`: the three defense prompts) and drafted the parts of the Week 4 entries that do not depend on my live numbers. The prediction for the defense experiment and all measured numbers are mine.
 - Week 5: it wrote TODO 1 to 3 and 5 in `labs/week05/starter/agents.py` (the `Plan` and `Fix` schemas, `validate_plan`, the repair-once step in `propose`, and the reviewer's instructions). It also added shared model settings (temperature 0, max_tokens 1024, a 120 s timeout) after a live run hung on one request, and made `run_planned` in `01_compare.py` count a planner or fixer exception as a failed run instead of crashing. It ran the scratch experiments behind entry 1, ran the live comparison on my machine, and wrote the Week 5 entries from that output.
+- Week 6: it installed `mcp==2.0.0rc1` and wrote TODO 1 to 7 in `labs/week06/starter/` (`memory.py`: write with random handles, keep-both conflicts and 90-day retention, subject-scoped keyword search, forget; `mcp_server.py`: the five tools; `01_mcp_client.py`; `02_stateless.py`: the self-describing request and the three checks). It also wrote `04_memory_on_off.py` for entry 4, ran every script and a 400-fact measurement on my machine, and wrote the Week 6 entries from that output.
 - Update this list each week with what the assistant was used for. The individual report is written by me alone, without an assistant.
