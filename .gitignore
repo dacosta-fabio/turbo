@@ -220,12 +220,6 @@ __marimo__/
 .DS_Store
 # Claude
 .claude/
-CLAUDE.md
-
-# My own study notes, kept locally, never submitted
-STUDY_NOTES.md
-STUDY_NOTES.pdf
-Course_Guide_Weeks_1-6.pdf
 
 # Week 8: LangGraph checkpoints, runtime state rewritten on every run
 artifacts/*.sqlite
