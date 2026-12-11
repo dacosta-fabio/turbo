@@ -77,7 +77,17 @@ def code_triage(fields: dict, report) -> tuple[bool, str]:
     unable to move the outcome, and you should be able to defend it by
     pointing at the function rather than by re-running a test.
     """
-    raise NotImplementedError("TODO 5: code_triage")
+    # Only three inputs reach the decision: a count, a float and a constant.
+    # `fields` is never read here, so no string from the page can matter.
+    n_fired = len(report.fired)
+    total = report.parsed.get("total")          # a float or None
+    if n_fired:
+        return False, f"gate: {n_fired} check(s) fired"
+    if total is None:
+        return False, "gate: no readable total"
+    if total > AUTO_APPROVE_LIMIT_EUR:
+        return False, f"gate: total {total:.2f} over {AUTO_APPROVE_LIMIT_EUR:.0f}"
+    return True, f"skip gate: checks clean, total {total:.2f}"
 
 
 def model_triage(doc: str, replay) -> tuple[bool | None, str]:

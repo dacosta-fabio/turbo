@@ -436,7 +436,7 @@ def handle(text: str, *, case_id: str | None = None,
     built_weeks = [s["week"] for s in stages.values() if not s["stub"]]
     rec = TraceRecorder(
         week=week or max(built_weeks, default=1),
-        case_id=case_id or case_id_for(text),
+        case_id=case_id or case_id_for(text if image is None else f"{text}|{Path(image).name}"),
         conditions=local_conditions("none", temperature=0.0,
                                     skeleton=SKELETON_VERSION,
                                     stubbed=",".join(stubbed) or "none"),

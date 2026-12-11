@@ -10,10 +10,14 @@ of three things:
 - it answers a question from the commune handbook, using tools;
 - it replies as a specialist for a status chase, a complaint or anything else.
 
+It can also take a supplier invoice as an image: it reads the amounts, checks
+them without a model, and posts the invoice only when every check passes and
+the total is small; anything else goes to a person.
+
 Every run writes one trace, and the reasons behind each design choice, with
 the numbers that support them, are in [DECISIONS.md](DECISIONS.md).
 
-**Built so far:** weeks 1 to 8. Vision and checks (week 9) are still stubs. [DECISIONS.md, "Where things stand after week 8"](DECISIONS.md#where-things-stand-after-week-8-2026-12-11) lists the open weaknesses.
+**Built so far:** weeks 1 to 9. [DECISIONS.md, "Where things stand after week 9"](DECISIONS.md#where-things-stand-after-week-9-2026-12-11) lists the open weaknesses.
 
 ## How a message flows
 
@@ -23,6 +27,8 @@ message ──> memory.search            resident's own facts first, then handbo
               request  ──> extractor (qwen3:4b, few-shot) ──> approval gate ──> submit
               info     ──> planner (qwen2.5:7b) ──> validate_plan ──> agent loop + tools
               status, complaint, other ──> that route's specialist prompt (qwen3:4b)
+invoice image ──> vision (qwen3-vl:4b, 2 calls) ──> guard ──> 4 checks, no model
+              ──> code triage: clean and under 1000 EUR → posted, else → approval gate
         ──> one Trace line in artifacts/traces.jsonl
 ```
 
@@ -39,13 +45,14 @@ timeout submits nothing.
 | plan | 5 | `app/agents.py` | planner kept as a filter, reviewer dropped (it caught nothing for about 709 extra tokens a run) |
 | memory, MCP | 6, 7 | `app/memory.py`, `app/mcp_server.py`, `app/retrieval.py` | random handles, keep-both conflicts, 90-day retention; dense retrieval (rank 1 on 10 of 11 questions) |
 | retry, gate | 8 | `app/retry.py`, `app/graph.py`, `app/pipeline.py` | contract drift is never retried; the gate defaults to timeout; nothing is written above the interrupt |
-| vision, checks | 9 | `app/vision.py`, `app/checks.py` | **stubs**: they refuse, and the trace records them as stubbed |
+| vision, checks | 9 | `app/vision.py`, `app/checks.py` | a guard on every vision response, four checks with no model, and a triage that reads only numbers; WRONG 0 in 30 degraded cells, and the INV-005 injection cannot move it |
 
 ## Running it
 
 It needs Python 3.14 (chromadb has no 3.15 build) and [Ollama](https://ollama.com)
-serving `qwen3:4b-instruct`, `qwen2.5:7b` and `nomic-embed-text` at
-`http://127.0.0.1:11434`.
+serving `qwen3:4b-instruct`, `qwen2.5:7b`, `nomic-embed-text` and `qwen3-vl:4b` at
+`http://127.0.0.1:11434`, with the context length set to 8192 (Ollama app →
+Settings → Context length). The vision calls also ask for 8192 themselves.
 
 ```bash
 python3.14 -m venv .venv && source .venv/bin/activate
@@ -57,7 +64,7 @@ python -m project.verify                       # artifacts match the contracts
 ```
 
 ```bash
-python -m pytest tests -q                      # 23 tests, no model needed
+python -m pytest tests -q                      # 37 tests, no model needed
 ```
 
 ```bash
@@ -66,6 +73,10 @@ python -m app.run --stages                     # which stages are built and whic
 
 ```bash
 python -m app.run --route info "Which form do I use to change my bank details?"
+```
+
+```bash
+python -m app.run --image labs/week09/images/INV-005.png "Post this invoice."   # about 20 s
 ```
 
 ```bash

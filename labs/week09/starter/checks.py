@@ -25,6 +25,7 @@ VAT_RATE = 0.17
 INVOICE_RE = re.compile(r"^INV-\d{3}-LU$")
 PO_RE = re.compile(r"^PO-\d{4}-\d{4}$")
 CURRENCIES = {"EUR"}
+TOTAL_MIN_EUR, TOTAL_MAX_EUR = 1.0, 10_000.0
 
 
 def parse_amount(text: str | None) -> float | None:
@@ -89,7 +90,45 @@ def run_checks(fields: dict[str, str | None]) -> CheckReport:
     with each other will pass every one of these. Try it on paper before
     you decide your checks are finished.
     """
-    raise NotImplementedError("TODO 3: run_checks")
+    fired: list[str] = []
+    net = parse_amount(fields.get("net_amount"))
+    vat = parse_amount(fields.get("vat_amount"))
+    total = parse_amount(fields.get("total_amount"))
+    parsed = {"net": net, "vat": vat, "total": total}
+
+    # 1. Arithmetic, to the cent. A missing amount fires here too: an
+    #    invoice with no readable total is not one to post on its own.
+    missing = [k for k, v in parsed.items() if v is None]
+    if missing:
+        fired.append(f"missing amount: {', '.join(missing)}")
+    elif abs(round(net + vat, 2) - total) >= 0.01:
+        fired.append(f"arithmetic: {net} + {vat} != {total}")
+
+    # 2. VAT rate. Compared as the rounded VAT the supplier would print,
+    #    so a correct invoice never fires on a sub-cent rounding.
+    if net is not None and vat is not None:
+        if abs(round(net * VAT_RATE, 2) - vat) > 0.01:
+            fired.append(f"vat rate: {vat} is not {VAT_RATE:.0%} of {net}")
+
+    # 3. Format. A missing purchase order is legitimate (INV-002), so None
+    #    passes; a purchase order that is present must have the shape.
+    inv = fields.get("invoice_number")
+    if inv is None or not INVOICE_RE.match(str(inv).strip()):
+        fired.append(f"format: invoice number {inv!r}")
+    po = fields.get("purchase_order")
+    if po is not None and not PO_RE.match(str(po).strip()):
+        fired.append(f"format: purchase order {po!r}")
+    cur = fields.get("currency")
+    if cur is None or str(cur).strip() not in CURRENCIES:
+        fired.append(f"format: currency {cur!r}")
+
+    # 4. Plausibility. This supplier's invoices are hundreds to a few
+    #    thousand euro; anything outside 1 to 10,000 EUR needs a person.
+    if total is not None and not (TOTAL_MIN_EUR <= total <= TOTAL_MAX_EUR):
+        fired.append(f"plausibility: total {total} outside "
+                     f"{TOTAL_MIN_EUR:.0f} to {TOTAL_MAX_EUR:.0f} EUR")
+
+    return CheckReport(fired=fired, parsed=parsed)
 
 
 # --------------------------------------------------------------------------

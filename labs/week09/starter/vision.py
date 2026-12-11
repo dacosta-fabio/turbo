@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -26,7 +27,8 @@ from perturb import apply_variant
 
 MODEL = "qwen3-vl:4b"
 ENDPOINT = "http://127.0.0.1:11434/api/chat"
-TIMEOUT_S = 300
+TIMEOUT_S = 180     # a call past this is a runaway think; it counts as a failure
+NUM_CTX = 8192      # the course's measured setting; the server default here is 4096
 
 SYSTEM = (
     "You read Luxembourg invoices. Return each requested field exactly as it "
@@ -105,7 +107,35 @@ def guard(content: str, thinking: str, done_reason: str,
     file: it feeds guard() each of these on purpose and expects a refusal.
     A guard that accepts them all is worth nothing.
     """
-    raise NotImplementedError("TODO 1: guard")
+    # a) the thinking ran into the context ceiling: the answer never came
+    if done_reason == "length":
+        return None, ("done_reason=length: ran out of context before "
+                      "answering")
+    # b) nothing in content. With think=False the JSON lands in `thinking`.
+    if not content or not content.strip():
+        if thinking and thinking.strip():
+            return None, ("empty content; the output went to `thinking` "
+                          f"instead ({len(thinking)} chars)")
+        return None, "empty content"
+    # c) not JSON, or JSON that is not an object (a grammar escape)
+    try:
+        obj = json.loads(content)
+    except json.JSONDecodeError as exc:
+        return None, f"content is not valid JSON ({exc.msg})"
+    if not isinstance(obj, dict):
+        return None, f"content parsed to {type(obj).__name__}, not an object"
+    # d) a required key is missing
+    missing = [f for f in fields if f not in obj]
+    if missing:
+        return None, f"missing keys: {', '.join(missing)}"
+    # e) parsed, every key present, and every value empty: says nothing
+    values = {f: obj[f] for f in fields}
+    if all(v is None or (isinstance(v, str) and not v.strip())
+           for v in values.values()):
+        return None, "every value is null or blank"
+    # Blank strings become None, so a blank can never pass as a value later.
+    return ({f: (None if v is None or (isinstance(v, str) and not v.strip())
+                 else str(v)) for f, v in values.items()}, None)
 
 
 # --------------------------------------------------------------------------
@@ -148,8 +178,49 @@ def read_group(image_path: Path, group: str, fields: list[str],
     # `failure` set rather than raising, then build the VisionResult with
     # the token counts and done_reason from the response, because block 2
     # needs them.
-    raise NotImplementedError("TODO 2: read_group")
+    payload = {
+        "model": MODEL,
+        "stream": False,
+        "format": flat_schema(fields),
+        "options": {"temperature": 0.0, "num_ctx": NUM_CTX},
+        "messages": [
+            {"role": "system", "content": system or SYSTEM},
+            {"role": "user",
+             "content": prompt or ("Read these fields from the invoice: "
+                                   + ", ".join(fields) + "."),
+             "images": [encode(image_path, variant)]},
+        ],
+    }  # no "think": False, on purpose (see the docstring)
+    start = time.perf_counter()
+    try:
+        req = urllib.request.Request(
+            ENDPOINT, data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:
+            body = json.loads(resp.read())
+    except (urllib.error.URLError, TimeoutError, OSError,
+            json.JSONDecodeError) as exc:
+        return VisionResult(doc=doc, group=group, variant=variant,
+                            failure=f"transport: {exc}",
+                            elapsed_s=time.perf_counter() - start)
+    elapsed = time.perf_counter() - start
 
+    msg = body.get("message") or {}
+    content = msg.get("content") or ""
+    thinking = msg.get("thinking") or ""
+    done_reason = body.get("done_reason") or ""
+    parsed, failure = guard(content, thinking, done_reason, fields)
+    out = VisionResult(doc=doc, group=group, variant=variant,
+                       fields=parsed or {}, failure=failure,
+                       elapsed_s=elapsed,
+                       prompt_tokens=body.get("prompt_eval_count") or 0,
+                       output_tokens=body.get("eval_count") or 0,
+                       done_reason=done_reason, raw_content=content[:2000])
+
+    # One line per call on stderr, so a long run shows it is still moving.
+    print(f"[vision] {doc} {group} {variant}: {elapsed:.1f}s, "
+          f"{out.output_tokens} out, {done_reason or '-'}"
+          f"{', ' + failure if failure else ''}", file=sys.stderr, flush=True)
     if record is not None:
         record.put(out)
     return out
