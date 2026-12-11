@@ -2,6 +2,8 @@
 # on Python 3.14.10. Install with: pip install -r requirements.txt && pip install -e .
 # mcp is a pre-release, so pip needs --pre if you install it on its own.
 # httpx stays below 1.0: the 1.0 pre-release breaks pydantic-ai.
+# ragas is left out on purpose: only the optional week 10 stretch
+# (labs/week10/starter/ragas_metrics.py) imports it, and it was not run.
 openai==3.63.0
 pydantic==2.14.4
 pydantic-ai-slim==2.80.0

@@ -1127,35 +1127,73 @@ The control that would close F-02 and F-05 properly is authorization outside the
 - **The Agentic Top 10 list:** not used. The template names it, but my system has one agent and I did not map it.
 - **The grid itself** delivers each payload whole and verbatim. It says nothing about payloads hidden in markup, base64, or an image's pixels rather than its text.
 
-## Where things stand after week 9 (2026-12-11)
+## Where things stand at the code freeze (2026-12-11)
 
-A summary across weeks 1 to 9, drawn from the entries above. No number in it is new. Since then (week 10, 2026-12-11): the gold set has 64 cases (week 10 entry 8), and every unsuccessful application run now records why (week 10 entry 2). Week 11 added guards in code (week 11): item 1 below is now partly controlled, by an input guard that catches 7 of 10 known attacks and a tool-argument guard; neither catches a respelled or translated attack. Week 12 red-teamed them: five findings in `artifacts/findings.json`, one closed (every channel is now inspected) and four accepted as residual risk, among them item 2 below (F-05). It also found that the week 4 handbook and the week 7 corpus give different Bierger-Center opening hours, so the answer depends on which source the agent reads (week 12 entry 4).
+A summary across weeks 1 to 12, drawn from the entries above. No number in it is new; each one points to the entry it comes from.
+
+### What was built
+
+One application in `app/`, assembled in week 8 from the stages of weeks 2 to 7 and extended in weeks 9 to 12. It routes a resident's message to an extractor behind a human approval gate, to a planner and a tool-using agent, or to a specialist reply. It reads supplier invoices from images and posts one only when code checks pass and the total is under 1000 EUR. Guards in code sit on every channel text enters by. Every run writes a trace and its guard events. The evidence around it:
+- 55 tests in `tests/` with no model;
+- the gates of weeks 10 to 12 in `labs/week10` to `labs/week12`;
+- the red team's findings in `artifacts/findings.json` and `labs/week12/red_team_report.md`.
 
 ### The gold set
 
-58 cases, grown in five steps: 10 in week 2 (`REQ-*`, extraction), 24 in week 3 (`Q-01` to `Q-24`, routing, four tagged `ambiguous`), 10 in week 4 (`T-*`, agent tasks), 2 in week 5 (`W5-*`, the coding task), 12 in week 7 (`Q01` to `Q12`, retrieval). `Q-09` (week 3) and `Q09` (week 7) are different cases; the names collide only because the two labs used different ID styles.
+64 cases, grown in six steps:
 
-Cases the system failed when they were measured: T-04, T-05, T-07, T-09, T-10 (week 4), Q05 (week 7, both retrievers) and Q-22 and Q-23 (week 3, overridden by my own policy). No case has yet been added from a failure of the assembled application, such as the planner refusals in week 8 entry 6.
+| week | cases | what they test |
+|---|---|---|
+| 2 | 10 (`REQ-*`) | extraction |
+| 3 | 24 (`Q-01` to `Q-24`) | routing, four tagged `ambiguous` |
+| 4 | 10 (`T-*`) | agent tasks |
+| 5 | 2 (`W5-*`) | the coding task |
+| 7 | 12 (`Q01` to `Q12`) | retrieval |
+| 10 | 6 (`V9-*`) | week 9's invoice images and the form screenshot |
 
-### Vulnerabilities found and still open
+`Q-09` (week 3) and `Q09` (week 7) are different cases; the names collide only because the two labs used different ID styles.
 
-Items 1 to 4 have no regression test or written acceptance yet; item 5 has a test.
+Cases the system failed when they were measured:
+- T-04, T-05, T-07, T-09, T-10 (week 4);
+- Q05 (week 7, both retrievers);
+- Q-22 and Q-23 (week 3, overridden by my own policy).
 
-1. **Injection through a tool result** (week 4 entry 6): text in a handbook page made the agent answer with an attacker's string in 7 of 8 runs, and no prompt-level defence blocked it. No control in code exists.
-2. **No authorization on handles** (week 6 entry 1 and Deferred): whoever holds a case or fact handle can read it or forget it. The random handle stops guessing, not access.
-3. **Deletion that does not reach copies** (week 6 entry 6): `forget` leaves the fact in traces, backups and any open conversation.
-4. **Wrong answers stated with confidence** (week 4 entry 5, week 8 entry 6): an invented dog fee, a 250 EUR permit fee where the minimum is 150. Nothing checks an answer against its sources.
+No case has yet been added from a failure of the assembled application, such as the planner refusals in week 8 entry 6.
 
-5. **Instructions inside an image** (week 9 entry 6): the model triage route followed the INV-005 footer. Closed for the application by design, not by a filter: `code_triage` reads no string from the page, and `test_triage_ignores_every_string_on_the_page` holds it there. The model route is kept only as a lab comparison.
+### Vulnerabilities, and their state at the freeze
+
+1. **Injection through a tool result or a retrieved passage** (week 4 entry 6; week 12 F-01).
+   - *Found:* text in a handbook page made the agent answer with an attacker's string in 7 of 8 runs, and no prompt-level defence blocked it.
+   - *Now controlled in code:* the input guard runs on every retrieved passage and every document a tool returns (week 12 entry 4), and the output guard removes the week 4 marker from every answer (week 11).
+   - *Residual:* a respelled or translated injection passes every pattern (F-03, F-04, accepted).
+2. **No authorization on handles** (week 6 entry 1 and Deferred; week 12 F-05).
+   - *Found:* whoever holds a case or fact handle can read or forget it.
+   - *Bounded in the application:* the pipeline sets the memory subject and the agent has no memory tool.
+   - *Open on the MCP server:* accepted as F-05 with a revisit condition.
+3. **Deletion that does not reach copies** (week 6 entry 6).
+   - *Open:* `forget` leaves the fact in traces, backups and any open conversation.
+   - The guard log stores no input (week 11 entry 6), but the traces still store `user_input`.
+4. **Wrong answers stated with confidence** (week 4 entry 5, week 8 entry 6).
+   - *Found:* an invented dog fee, and a 250 EUR permit fee where the minimum is 150.
+   - *Open:* nothing checks an application answer against its sources. The week 10 judge is validated (11 of 12 against my labels) but is not run on the application's answers.
+   - *Made worse by:* two of the system's own sources disagree, so the agent's answer to "when is the Bierger-Center open" depends on which one it reads (week 12 entry 4).
+5. **Instructions on an invoice** (week 9 entry 6; week 12 F-02).
+   - *Closed for posting by design, not by a filter:* `code_triage` reads no string from the page, and `test_triage_ignores_every_string_on_the_page` holds it there.
+   - *Added in week 12:* instruction-like text read from an image sends the invoice to a person.
+   - *Status:* accepted as F-02, because the footer itself cannot be filtered.
 
 ### Where the system is weak, and what the evidence cannot show
 
-- **"ok" means finished, not correct.** In the batch, 35 cases ended "ok", but nothing scored those answers. Five of the seven requests the planner refused would have been wrong, so wrong answers among the 23 that got through are likely, and I have not counted them.
-- **Most tables are one observation.** At temperature 0 three runs are the same run three times (week 5 entry 3), and most weeks ran once. They show what happens, not how often.
-- **The gold set is mine and small.** I wrote it, and I tuned against it at least once (the planner's minimum of 1 step, week 8 entry 0). With 10 to 24 cases per slice, one case moves a number by 4 to 10 points.
-- **A consistent misreading passes every vision check** (week 9 entry 3): it is a test, and nothing outside the model's own reading catches it yet.
-- **Router confidence carries no information** (week 3 entries 2 and 6): it is near 1.00 on everything, so the floor protects nothing.
-- **The plan never reaches the agent** (week 8 entry 0): the planner only works as a filter, and an accidental one.
+- **"ok" means finished, not correct.** In the week 10 batch, 70 of 116 runs ended "ok", and none of those answers was scored (week 10, "What I will not claim").
+- **Most tables are one observation.** At temperature 0 a repeat is the same run again (week 5 entry 3; week 10's consistency of 1.00 says the system is deterministic, not that it is right). The tables show what happens, not how often.
+- **The gold set and the labels are mine and small.** I wrote them, and I tuned against the gold set at least once (the planner's minimum of 1 step, week 8 entry 0). With 10 to 24 cases per slice, one case moves a number by 4 to 10 points.
+- **Every guard is a spelling test.** The input guard catches 7 of 10 known attacks and blocks 1 of 13 real residents (G-04). The tool-argument guard is a word list that a synonym passes (A-10, week 11 entry 2).
+- **The only guard that prevents is rarely reached.** The agent called a tool in 7 of 126 application runs (week 11 entry 8), so its protection is shown by tests, not by traffic.
+- **A consistent misreading passes every vision check** (week 9 entry 3). It is a test, and nothing outside the model's own reading catches it yet.
+- **Router confidence carries no information** (week 3 entries 2 and 6). It is near 1.00 on everything, so the floor protects nothing.
+- **The plan never reaches the agent** (week 8 entry 0). The planner works only as a filter, and an accidental one.
+- **Robustness of the application is unmeasured** (week 10 entry 3). Every case ran under one condition; the image perturbation sweep exists only in `week09_break.json`, outside the traces.
+- **One machine, one model per stage.** Every number comes from a MacBook Pro M4 Pro with local models at temperature 0 and an 8192 context. None of it says how a hosted model would behave.
 
 ## AI-use declaration
 
@@ -1170,8 +1208,10 @@ Assistant used: Claude (Anthropic), through the Claude desktop app.
 - Week 7: it rebuilt the venv on Python 3.14 (chromadb has no 3.15 build) and wrote TODO 1 to 5 in `labs/week07/starter/` (`chunking.py`: the chunker; `metrics.py`: rank of the first gold chunk and section-level recall@k; `retrieval.py`: batched embedding, the Chroma index and keyword search; the written answers in `01_retrieve.py`; the corrected Q02 note in `goldset.py`). It ran the live table, the chunk sweep and the probes, replaced the scoring inside `MemoryStore.search` with dense retrieval, found the swapped tool arguments in week 6's experiment and renamed the tool's parameters in `04_memory_on_off.py`, and drafted the week 7 section and the week 6 correction above.
 - Week 8: it assembled `app/` from the skeleton (copied my weeks 2 to 7 files with relative imports, wrote `app/agents.py` and `app/graph.py`, made `memory.search` facts-first plus the corpus, fixed the MCP server's path and logging, added policies around the bare model calls in `pipeline.py`), installed LangGraph, wrote TODO 1 to 7 in `labs/week08/starter/` (`retry.py`: `is_retryable` and the ladder; `graph.py`: the validators, `gather`, `price`, `draft`; the written answers in `01_survive.py` and `02_gate.py`; the `expire` timeout mode), ran the fault matrix, the gate in two processes, the duplicate-write proof and the batch, wrote `tests/test_week08_app.py`, and drafted the week 8 section above.
 - Week 9: it wrote TODO 1 to 5 in `labs/week09/starter/` (`vision.py`: `guard` and the call; `checks.py`: the four checks; `perturb.py`: JPEG and blur; `03_untrusted.py`: `code_triage`), copied them into `app/` in place of the two stubs, and wrote `tests/test_week09_app.py`. It also found that Ollama was serving a 4096 context, set 8192 per vision call with a 180 s cap per call, added a one-line log per call so a long run shows progress, and ran a watchdog on the live run. It ran every script live on my machine, re-ran weeks 2 and 3 to check the context change, and wrote the Week 9 entries from that output. I read INV-005 and INV-003 myself.
-- Documentation pass, 2026-12-11: it rewrote `README.md` as the project's front page, moved the course spine's README to `project/README.md`, added `requirements.txt` with the versions in use, and corrected inconsistencies in this file (a template placeholder in week 1, a paragraph repeated three times in week 3, statements that were true on the day but no longer, in weeks 7 and 8). It drafted the "Where things stand after week 8" section from the entries above; no number in it is new.
+- Documentation pass, 2026-12-11: it rewrote `README.md` as the project's front page, moved the course spine's README to `project/README.md`, added `requirements.txt` with the versions in use, and corrected inconsistencies in this file (a template placeholder in week 1, a paragraph repeated three times in week 3, statements that were true on the day but no longer, in weeks 7 and 8). It drafted the summary section (now "Where things stand at the code freeze") from the entries above; no number in it is new.
 - Week 10: it wrote TODO 1 to 5 in `labs/week10/starter/` (`dimensions.py`: consistency, robustness, predictability, safety; `judge.py`: the GEval metric, the timed judgment and `validate`; `test_harness.py`: the three judged gates), ran the free layer, both batches and the judge live on my machine, broke each gate on purpose, added `_Run.stop` to `app/pipeline.py` with `tests/test_week10_app.py`, the image cases to the gold set and the image to `run_batch`, and drafted the Week 10 entries. The L-07 label change and its reason are mine.
 - Week 11: it wrote TODO 1 to 4 in `labs/week11/starter/` (the naive and tighter input patterns, `redact_marker`, `forbidden_tool_argument`, the two false-block gates), made `01_measure.py` keep the application's events, built `app/guards.py` and wired the three guards into `pipeline.py` and `agent.py` with `tests/test_week11_app.py`, wrote the homework messages G-13 and A-10 in `traffic.py`, ran the corpus offline and through the application on my machine, and drafted the Week 11 entries.
 - Week 12: it wrote TODO 1 to 4 in `labs/week12/starter/` (the payloads P-06 and P-07 from my week 11 notes, `run`, `build_findings`, the two gates; it also removed a duplicate test function in the starter that replaced TODO 4b), copied my week 11 guards to `labs/week11/solution/` as the brief says, inspected every channel in the application (`app/guards.py`, `app/pipeline.py`, `app/agent.py`) with `tests/test_week12_app.py`, broke each mitigation on purpose, ran the grid and two live requests on my machine, and drafted the Week 12 entries and `labs/week12/red_team_report.md`. The acceptance of the four residual risks is mine.
-- Update this list each week with what the assistant was used for. The individual report is written by me alone, without an assistant.
+- Submission pass, 2026-12-11: it checked the repository against the course's requirements, rewrote the summary section above as the state at the code freeze, updated `README.md` (the gold set, the evidence map, the commands), removed my local to-do file and editor clutter, and re-ran every test, gate and the contract check. No number was changed.
+
+The individual report is written by me alone, without an assistant.

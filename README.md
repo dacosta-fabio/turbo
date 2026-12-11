@@ -17,7 +17,10 @@ the total is small; anything else goes to a person.
 Every run writes one trace, and the reasons behind each design choice, with
 the numbers that support them, are in [DECISIONS.md](DECISIONS.md).
 
-**Built so far:** weeks 1 to 12. The red team report is [labs/week12/red_team_report.md](labs/week12/red_team_report.md), its machine version `artifacts/findings.json`. [DECISIONS.md, "Where things stand after week 9" (updated in week 10)](DECISIONS.md#where-things-stand-after-week-9-2026-12-11) lists the open weaknesses.
+**State:** weeks 1 to 12, at the code freeze on 2026-12-11.
+[DECISIONS.md, "Where things stand at the code freeze"](DECISIONS.md#where-things-stand-at-the-code-freeze-2026-12-11)
+summarises what was built, what is still open, and what the evidence cannot
+show. The red team report is [labs/week12/red_team_report.md](labs/week12/red_team_report.md).
 
 ## How a message flows
 
@@ -32,6 +35,7 @@ message ──> input guard (code)       known injection phrasings blocked befor
                                 each document it returns passes the input guard)
               status, complaint, other ──> that route's specialist prompt (qwen3:4b)
 invoice image ──> vision (qwen3-vl:4b, 2 calls) ──> guard ──> 4 checks, no model
+              (any string read from the image passes the input guard, week 12)
               ──> code triage: clean and under 1000 EUR → posted, else → approval gate
         ──> output guard (code)      the week 4 marker redacted from every answer
         ──> one Trace line in artifacts/traces.jsonl, guard events in artifacts/guard_events.jsonl
@@ -100,7 +104,7 @@ python -m app.run --image labs/week09/images/INV-005.png "Post this invoice."   
 ```
 
 ```bash
-python -m app.run --batch                      # all 58 gold cases, unattended (about 5 min)
+python -m app.run --batch                      # all 64 gold cases, unattended (about 6 min)
 ```
 
 For the approval gate across two processes:
@@ -112,8 +116,10 @@ For the approval gate across two processes:
 | what | where |
 | --- | --- |
 | every decision, with model, date and conditions | [DECISIONS.md](DECISIONS.md), one section per week |
-| one line per run of the application and the labs | `artifacts/traces.jsonl` (schema: `project/contracts.py`) |
-| the gold set, 58 cases added in weeks 2, 3, 4, 5 and 7 | `artifacts/goldset.json` |
+| one line per run of the application and the labs (649 at the freeze) | `artifacts/traces.jsonl` (schema: `project/contracts.py`) |
+| the gold set, 64 cases added in weeks 2, 3, 4, 5, 7 and 10 | `artifacts/goldset.json` |
+| every guard decision, with its rule and never the input | `artifacts/guard_events.jsonl` (weeks 11 and 12) |
+| the red team's findings, each with its regression test or its acceptance | `artifacts/findings.json`, [labs/week12/red_team_report.md](labs/week12/red_team_report.md) |
 | the measured results behind each week's tables | `artifacts/weekNN_*.json` |
 | the lab work each stage came from | `labs/weekNN/starter/` |
 | the course-provided spine (contracts, trace, verifier) | `project/`, see [project/README.md](project/README.md) |
